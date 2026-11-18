@@ -14,6 +14,8 @@
  * 환경 제약: react / react-native / react-native-svg 의존 → 파이프라인 미실행(정적 리뷰).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { BrandHeader, BrandMark, colors, Icon, IconButton, mobileStyles } from '../components/mobileDesign.tsx';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line, Polyline, Text as SvgText } from 'react-native-svg';
 import { useFocusEffect } from '@react-navigation/native';
@@ -89,15 +91,15 @@ function MonthlyLineChart({ agg, colorOf, labelOf }: MonthlyLineChartProps) {
       viewBox={`0 0 ${CHART_VB_WIDTH} ${CHART_VB_HEIGHT}`}
     >
       {/* 축 / 그리드 (최소 구현: 0·최댓값 수평선 + y축) */}
-      <Line x1={CHART_PAD.left} y1={topY} x2={rightX} y2={topY} stroke="#ECECEC" strokeWidth={1} />
-      <Line x1={CHART_PAD.left} y1={baselineY} x2={rightX} y2={baselineY} stroke="#D0D0D0" strokeWidth={1} />
-      <Line x1={CHART_PAD.left} y1={topY} x2={CHART_PAD.left} y2={baselineY} stroke="#ECECEC" strokeWidth={1} />
+      <Line x1={CHART_PAD.left} y1={topY} x2={rightX} y2={topY} stroke={colors.border} strokeWidth={1} />
+      <Line x1={CHART_PAD.left} y1={baselineY} x2={rightX} y2={baselineY} stroke={colors.border} strokeWidth={1} />
+      <Line x1={CHART_PAD.left} y1={topY} x2={CHART_PAD.left} y2={baselineY} stroke={colors.border} strokeWidth={1} />
 
       {/* y 눈금 숫자 (0 / 최댓값) */}
-      <SvgText x={CHART_PAD.left - 4} y={baselineY + 3} fontSize={9} fill="#AAAAAA" textAnchor="end">
+      <SvgText x={CHART_PAD.left - 4} y={baselineY + 3} fontSize={9} fill={colors.muted} textAnchor="end">
         0
       </SvgText>
-      <SvgText x={CHART_PAD.left - 4} y={topY + 3} fontSize={9} fill="#AAAAAA" textAnchor="end">
+      <SvgText x={CHART_PAD.left - 4} y={topY + 3} fontSize={9} fill={colors.muted} textAnchor="end">
         {String(yMax)}
       </SvgText>
 
@@ -142,7 +144,7 @@ function MonthlyLineChart({ agg, colorOf, labelOf }: MonthlyLineChartProps) {
           x={chartX(m)}
           y={CHART_VB_HEIGHT - 8}
           fontSize={9}
-          fill="#888888"
+          fill={colors.muted}
           textAnchor="middle"
         >
           {String(m)}
@@ -306,10 +308,10 @@ export function StatisticsScreen() {
     yearAgg && emptyState === 'ok' ? buildGraphSummary(selectedYear, yearAgg, labelOf) : '';
 
   return (
-    <View style={{ flex: 1 }}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={mobileStyles.screen}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+        contentContainerStyle={mobileStyles.content}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -321,43 +323,31 @@ export function StatisticsScreen() {
           />
         }
       >
-        {/* 1. 상단 요약 카드 2장 — 전체 기간 누적(D-21(a), P-55). 완료율 병기 안 함(OI-22). */}
+        <BrandHeader />
+        <View style={styles.heading}>
+          <Text accessibilityRole="header" style={mobileStyles.title}>통계</Text>
+          <View style={[mobileStyles.card, styles.yearRow]}>
+            <IconButton icon="left" label="이전 해" onPress={() => stepYear(-1)} />
+            <Text style={mobileStyles.label}>{selectedYear}년</Text>
+            <IconButton icon="right" label="다음 해" onPress={() => stepYear(1)} />
+          </View>
+        </View>
         <View style={styles.cardRow}>
-          <View style={styles.card} accessibilityLabel={`총 할 일 ${cardTotal ?? 0}건`}>
-            <Text style={styles.cardLabel}>총 할 일 건수</Text>
-            <Text style={styles.cardValue}>{cardTotal ?? '—'}</Text>
+          <View style={[mobileStyles.card, styles.card]}>
+            <View style={styles.caption}><Icon name="todo" size={19} /><Text style={mobileStyles.label}>총 할 일</Text></View>
+            <Text style={styles.cardValue}>{cardTotal === null ? '—' : `${cardTotal}건`}</Text>
           </View>
-          <View style={styles.card} accessibilityLabel={`완료된 건수 ${cardDone ?? 0}건`}>
-            <Text style={styles.cardLabel}>완료된 건수</Text>
-            <Text style={styles.cardValue}>{cardDone ?? '—'}</Text>
+          <View style={[mobileStyles.card, styles.card, styles.doneCard]}>
+            <View style={styles.caption}><Icon name="check" size={19} /><Text style={mobileStyles.label}>완료한 할 일</Text></View>
+            <Text style={styles.cardValue}>{cardDone === null ? '—' : `${cardDone}건`}</Text>
           </View>
         </View>
-
-        {/* 2. 연도 선택 컨트롤 — ‹ [연도]년 › (비영속, 기본 올해). 이동 범위 제한 없음. */}
-        <View style={styles.yearRow}>
-          <Pressable
-            onPress={() => stepYear(-1)}
-            accessibilityRole="button"
-            accessibilityLabel="이전 해"
-            hitSlop={8}
-            style={styles.yearArrow}
-          >
-            <Text style={styles.yearArrowText}>‹</Text>
-          </Pressable>
-          <Text style={styles.yearLabel}>{selectedYear}년</Text>
-          <Pressable
-            onPress={() => stepYear(1)}
-            accessibilityRole="button"
-            accessibilityLabel="다음 해"
-            hitSlop={8}
-            style={styles.yearArrow}
-          >
-            <Text style={styles.yearArrowText}>›</Text>
-          </Pressable>
+        <Text style={mobileStyles.muted}>전체 기간 누적</Text>
+        <View style={styles.caption}>
+          <Icon name="chart" size={20} />
+          <Text accessibilityRole="header" style={mobileStyles.label}>월별 유형 통계</Text>
         </View>
-
-        {/* 3. 하단 유형별 월별 그래프 영역 */}
-        <View style={styles.graphArea}>
+        <View style={[mobileStyles.card, styles.graphArea]}>
           {busy ? null : emptyState === 'load-error' ? (
             <View style={styles.centerBox}>
               <Text style={styles.emptyText}>{STATISTICS_LOAD_ERROR_TEXT}</Text>
@@ -380,11 +370,7 @@ export function StatisticsScreen() {
           ) : yearAgg ? (
             <>
               {/* 스크린리더용 데이터 요약(색·시각 비의존, nfr §16.3) — 막대→선 교체 무관하게 불변 */}
-              <Text style={styles.graphSummary} accessibilityLabel={graphSummary}>
-                {graphSummary}
-              </Text>
-
-              <View style={styles.chart}>
+              <View accessible accessibilityLabel={graphSummary} style={styles.chart}>
                 <MonthlyLineChart agg={yearAgg} colorOf={colorOf} labelOf={labelOf} />
               </View>
 
@@ -400,6 +386,25 @@ export function StatisticsScreen() {
             </>
           ) : null}
         </View>
+        {!busy && emptyState === 'ok' && yearAgg && (
+          <View style={styles.breakdown}>
+            <Text accessibilityRole="header" style={mobileStyles.label}>{selectedYear}년 유형별 합계</Text>
+            {yearAgg.seriesCategoryIds.map((categoryId) => {
+              const count = yearAgg.months.reduce((total, month) => total + (month.byCategory[categoryId] ?? 0), 0);
+              return (
+                <View key={categoryId} style={[mobileStyles.card, styles.categoryRow]}>
+                  <View style={[styles.swatch, { backgroundColor: colorOf(categoryId) }]} />
+                  <Text style={[mobileStyles.label, styles.categoryName]}>{labelOf(categoryId)}</Text>
+                  <Text style={mobileStyles.body}>{count}건</Text>
+                </View>
+              );
+            })}
+          </View>
+        )}
+        <View style={mobileStyles.notice}>
+          <BrandMark size={42} />
+          <Text style={[mobileStyles.label, styles.categoryName]}>내 속도로, 오늘도 하나씩.</Text>
+        </View>
       </ScrollView>
 
       {/* F-17 인라인 인디케이터 — 콘텐츠(카드·그래프) 영역. 헤더·연도 컨트롤은 유지. 화면당 1개(E-17-8). */}
@@ -414,128 +419,37 @@ export function StatisticsScreen() {
           />
           {loadError ? (
             <Pressable onPress={retry} accessibilityRole="button" style={{ marginTop: 4 }}>
-              <Text style={{ color: '#007AFF', fontWeight: '600' }}>
+              <Text style={{ color: colors.ink, fontWeight: '600' }}>
                 통계를 불러오지 못했어요 · 다시 시도
               </Text>
             </Pressable>
           ) : null}
         </View>
       ) : null}
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  cardRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  card: {
-    flex: 1,
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-    backgroundColor: '#f5f7fa',
-    alignItems: 'center',
-    gap: 8,
-  },
-  cardLabel: {
-    fontSize: 13,
-    color: '#666',
-    fontWeight: '600',
-  },
-  cardValue: {
-    fontSize: 32,
-    fontWeight: '800',
-    color: '#111',
-  },
-  yearRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 20,
-    marginTop: 20,
-    marginBottom: 12,
-  },
-  yearArrow: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  yearArrowText: {
-    fontSize: 24,
-    color: '#007AFF',
-    lineHeight: 26,
-  },
-  yearLabel: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#111',
-    minWidth: 72,
-    textAlign: 'center',
-  },
-  graphArea: {
-    minHeight: CHART_HEIGHT + 80,
-    marginTop: 4,
-  },
-  graphSummary: {
-    fontSize: 12,
-    color: '#888',
-    marginBottom: 12,
-  },
-  chart: {
-    width: '100%',
-    height: CHART_HEIGHT,
-  },
-  legend: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    marginTop: 16,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  swatch: {
-    width: 12,
-    height: 12,
-    borderRadius: 3,
-  },
-  legendText: {
-    fontSize: 12,
-    color: '#444',
-  },
-  centerBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 32,
-    gap: 12,
-  },
-  emptyText: {
-    fontSize: 14,
-    color: '#888',
-    textAlign: 'center',
-  },
-  retryBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 16,
-    backgroundColor: '#007AFF',
-  },
-  retryBtnText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  overlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  cardRow: { flexDirection: 'row', gap: 8 },
+  card: { flex: 1, padding: 12, alignItems: 'center', gap: 4 },
+  doneCard: { backgroundColor: colors.tint, borderColor: colors.tint },
+  caption: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  cardValue: { fontSize: 29, fontWeight: '800', color: colors.ink },
+  yearRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 24 },
+  graphArea: { padding: 10, minHeight: 98 },
+  chart: { width: '100%', height: CHART_HEIGHT },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 7 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  swatch: { width: 12, height: 12, borderRadius: 6 },
+  legendText: { fontSize: 12, color: colors.muted },
+  breakdown: { gap: 6 },
+  categoryRow: { flexDirection: 'row', alignItems: 'center', minHeight: 38, paddingHorizontal: 12, paddingVertical: 6, gap: 8 },
+  categoryName: { flex: 1 },
+  centerBox: { alignItems: 'center', justifyContent: 'center', padding: 16, gap: 12 },
+  emptyText: { fontSize: 14, color: colors.muted, textAlign: 'center' },
+  retryBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 16, backgroundColor: colors.peach },
+  retryBtnText: { color: colors.ink, fontWeight: '600' },
+  overlay: { position: 'absolute', left: 0, right: 0, top: '45%', alignItems: 'center' },
 });

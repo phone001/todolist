@@ -30,16 +30,16 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { openNotificationSettings } from '../adapters/notifications/openNotificationSettings.native.ts';
 import { useServices } from '../bootstrap/AppContext.tsx';
 import { useShellStore } from '../state/stores.native.ts';
 import { SETTING_KEYS } from '../state/bindings.ts';
 import { STACK_ROUTES, type RootStackParamList, type TabParamList } from '../navigation/routes.ts';
 import type { Category, Schedule } from '../../core/domain/types.ts';
-import { PRIORITY_COLORS } from '../../core/domain/types.ts';
 import type { DashboardSummary } from '../../core/services/dashboardService.ts';
 import { combineDateWithTimeOfDay, DAY_MS } from '../../core/domain/time.ts';
-import { CATEGORY_COLOR_FALLBACK } from '../../core/domain/categoryColor.ts';
 import {
   applyCompletionOrder,
   DASHBOARD_ALL_HIDDEN_TEXT,
@@ -58,6 +58,7 @@ import {
 } from './dashboardViewModel.ts';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { parseSavedSchedule, savedDashboardView } from '../navigation/savedSchedule.ts';
+import { AddScheduleButton, BrandHeader, colors, IconButton, mobileStyles, ScheduleCard } from '../components/mobileDesign.tsx';
 import { SwipeableRow } from './SwipeableRow.tsx';
 import { ProgressLine } from '../components/ProgressLine.tsx';
 import { BrandLoadingIndicator } from '../components/BrandLoadingIndicator.tsx';
@@ -66,32 +67,9 @@ type DashboardNavProp = NativeStackNavigationProp<RootStackParamList>;
 
 const DASHBOARD_LIST_LIMIT = 200;
 
-function hhmm(ts: number): string {
-  const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/** F-10 §7.3: 우선순위 접근성 라벨(WCAG 1.4.1 — 색만으로 구분하지 않음). */
-function priorityLabel(p: Schedule['priority']): string {
-  return p === 'HIGH' ? '높음' : p === 'LOW' ? '낮음' : '보통';
-}
-
-/** 기준 날짜 라벨 — 로캘 포맷(NFR-09). 포맷 전용 `new Date(ts)` 는 logic §16.11 에서 허용. */
-function formatDateLabel(ts: number, isToday: boolean): string {
-  let body: string;
-  try {
-    body = new Intl.DateTimeFormat(undefined, {
-      month: 'long',
-      day: 'numeric',
-      weekday: 'short',
-    }).format(new Date(ts));
-  } catch {
-    const d = new Date(ts);
-    body = `${d.getMonth() + 1}월 ${d.getDate()}일`;
-  }
-  return isToday ? `오늘 · ${body}` : body;
-}
+const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'];
+const WEEKDAY_KEYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+type StatusFilter = 'all' | 'pending' | 'done';
 
 function parseHideCompleted(raw: string | null): boolean {
   if (raw === null) return false;
@@ -108,7 +86,6 @@ export function DashboardScreen() {
   const invalidate = useShellStore((s) => s.invalidate);
   const clearStale = useShellStore((s) => s.clearStale);
   const navigation = useNavigation<DashboardNavProp>();
-
   const route = useRoute<RouteProp<TabParamList, 'DashboardTab'>>();
   const tabNavigation = useNavigation<BottomTabNavigationProp<TabParamList, 'DashboardTab'>>();
   const consumedSavedRef = useRef<unknown>();
@@ -118,7 +95,7 @@ export function DashboardScreen() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   // F-10 §7.3: 유형 배지 소스 — categories.list() 를 요약/목록과 병렬 조회해 Map 으로 파생.
   const [categoriesById, setCategoriesById] = useState<Map<number, Category>>(new Map());
-  const [loaded, setLoaded] = useState(false);
+  const [loadedDate, setLoadedDate] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   // F-17: 최초/날짜 이동 집계 로딩 상태(인라인 인디케이터 소스). 새로고침(RefreshControl)에는 사용하지 않는다.
   const [initialLoading, setInitialLoading] = useState(true);
@@ -135,8 +112,34 @@ export function DashboardScreen() {
   // F-25(v1.9): 완료된 일정 숨기기 — 대시보드·설정 공유 상태(D-28(a)). 기본 false(모두 표시).
   const [hideCompleted, setHideCompleted] = useState(false);
 
+  const [status, setStatus] = useState<StatusFilter>('all');
   const prevTodayStartRef = useRef<number>(referenceDate); // 자정 롤오버 판별용(P-46)
+  const activeDateRef = useRef(referenceDate);
   const loadSeqRef = useRef(0); // 연속 탭 stale 응답 폐기용(E-20-4)
+
+  const selectDate = useCallback((date: number) => {
+    if (date === activeDateRef.current) return;
+    activeDateRef.current = date;
+    ++loadSeqRef.current;
+    setStatus('all');
+    setReferenceDate(date);
+    setLoadError(false);
+    setInitialLoading(true);
+  }, []);
+
+  const week = useMemo(() => {
+    const weekday = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' });
+    const day = new Intl.DateTimeFormat('ko-KR', { timeZone: tz, day: 'numeric' });
+    const label = new Intl.DateTimeFormat('ko-KR', { timeZone: tz, month: 'long', day: 'numeric', weekday: 'long' });
+    const offset = WEEKDAY_KEYS.indexOf(weekday.format(referenceDate));
+    let monday = referenceDate;
+    for (let i = 0; i < offset; i++) monday = stepReferenceDate(monday, -1, tz);
+    return WEEKDAYS.map((name, index) => {
+      const date = index === 0 ? monday : stepReferenceDate(monday, 1, tz);
+      monday = date;
+      return { date, name, day: day.format(date).replace(/[^0-9]/g, ''), label: label.format(date) };
+    });
+  }, [referenceDate, tz]);
 
   const todayStartValue = resolveTodayStart(clock.now(), tz);
   const isToday = referenceDate === todayStartValue;
@@ -173,6 +176,7 @@ export function DashboardScreen() {
   );
 
   const load = useCallback(async (date = referenceDate) => {
+    if (date !== activeDateRef.current) return;
     const seq = ++loadSeqRef.current;
     const dayStart = date;
     const dayEnd = date + DAY_MS;
@@ -188,7 +192,7 @@ export function DashboardScreen() {
       setItems(page.items);
       setSummary(summaryResult);
       setCategoriesById(new Map(categoryList.map((c) => [c.id, c])));
-      setLoaded(true);
+      setLoadedDate(date);
       setLoadError(false);
       setDashboard({
         total: summaryResult.total,
@@ -221,19 +225,20 @@ export function DashboardScreen() {
       newTodayStart: resolveTodayStart(clock.now(), tz),
     });
     prevTodayStartRef.current = r.nextPrevTodayStart;
-    if (r.changed) setReferenceDate(r.nextReferenceDate);
+    if (r.changed) selectDate(r.nextReferenceDate);
     return r.changed;
-  }, [referenceDate, clock, tz]);
+  }, [referenceDate, clock, tz, selectDate]);
 
   /** "오늘로" 복귀 / 탭 이탈 리셋(D-12, P-50, P-53, AC-58). 검색창 접힘 + 검색어도 초기화한다. */
   const resetDashboardView = useCallback(() => {
     const t = resolveTodayStart(clock.now(), tz);
-    setReferenceDate(t);
+    selectDate(t);
+    setStatus('all');
     setSearchExpanded(false); // P-53 — 검색창 접힘 (E-22-7)
     setInlineQuery('');
     setDebouncedQuery('');
     prevTodayStartRef.current = t;
-  }, [clock, tz]);
+  }, [clock, tz, selectDate]);
 
   /** F-22: 검색 아이콘 토글(D-18(a)). 접힘으로 전환 시 검색어를 비워 필터를 해제한다(E-22-6). */
   const toggleSearch = useCallback(() => {
@@ -276,7 +281,9 @@ export function DashboardScreen() {
         const saved = parseSavedSchedule(rawSaved);
         if (saved) {
           const next = savedDashboardView(saved, tz);
+          activeDateRef.current = next.referenceDate;
           ++loadSeqRef.current; // invalidate outstanding responses before changing the day
+          setStatus('all');
           setReferenceDate(next.referenceDate);
           setInlineQuery(next.inlineQuery);
           setDebouncedQuery(next.debouncedQuery);
@@ -343,15 +350,6 @@ export function DashboardScreen() {
     return unsub;
   }, [navigation, resetDashboardView]);
 
-  const goPrevDay = useCallback(() => {
-    // 검색어·펼침 상태는 유지한다(P-50 / D-17 / AC-65).
-    setReferenceDate((d) => stepReferenceDate(d, -1, tz));
-  }, [tz]);
-
-  const goNextDay = useCallback(() => {
-    setReferenceDate((d) => stepReferenceDate(d, 1, tz));
-  }, [tz]);
-
   /**
    * F-26/D-29(a) + 구 OI-19 통일(v1.9, logic §7.6): 기준 날짜가 오늘이 아니면
    * `combineDateWithTimeOfDay(기준 날짜 자정, 현재 시각, tz)` 를 `presetStartAt` 로 전달한다.
@@ -375,8 +373,19 @@ export function DashboardScreen() {
     () => filterHideCompleted(searched, hideCompleted),
     [searched, hideCompleted],
   );
-  const visible = useMemo(() => applyCompletionOrder(hideFiltered), [hideFiltered]);
-  const emptyState = dashboardListEmptyState(items.length, visible.length, debouncedQuery, hideCompleted);
+  const statusItems = useMemo(
+    () => status === 'all' ? hideFiltered : hideFiltered.filter((item) => item.isDone === (status === 'done')),
+    [hideFiltered, status],
+  );
+  const loaded = loadedDate === referenceDate;
+  const daySummary = loaded ? summary : null;
+  const visible = useMemo(() => loaded ? applyCompletionOrder(statusItems) : [], [loaded, statusItems]);
+  const emptyState = dashboardListEmptyState(items.length, hideFiltered.length, debouncedQuery, hideCompleted);
+  const filters: Array<{ key: StatusFilter; label: string; count: number | undefined }> = [
+    { key: 'all', label: '전체', count: daySummary?.total },
+    { key: 'pending', label: '진행 중', count: daySummary?.notDone },
+    { key: 'done', label: '완료', count: daySummary?.done },
+  ];
 
   const toggle = async (s: Schedule) => {
     try {
@@ -427,411 +436,153 @@ export function DashboardScreen() {
   };
 
   return (
-    <View style={{ flex: 1 }}>
-      {/* 2. 날짜 네비게이션(컴팩트, F-20 v1.6) — 화살표·라벨·"오늘로"를 한 줄에 작게. 로딩 중에도 조작 가능(E-20-4) */}
-      <View style={styles.dateNav}>
-        <Pressable onPress={goPrevDay} accessibilityLabel="전날" hitSlop={8} style={styles.arrow}>
-          <Text style={styles.arrowText}>‹</Text>
-        </Pressable>
-        <Pressable
-          onPress={isToday ? undefined : resetDashboardView}
-          accessibilityRole={isToday ? 'text' : 'button'}
-          style={styles.dateLabelWrap}
-        >
-          <Text style={styles.dateLabel} numberOfLines={1}>
-            {formatDateLabel(referenceDate, isToday)}
-          </Text>
-        </Pressable>
-        <Pressable onPress={goNextDay} accessibilityLabel="다음날" hitSlop={8} style={styles.arrow}>
-          <Text style={styles.arrowText}>›</Text>
-        </Pressable>
-        {!isToday ? (
-          <Pressable onPress={resetDashboardView} accessibilityRole="button" style={styles.todayBtn}>
-            <Text style={styles.todayBtnText}>오늘로</Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      {/* 3. 진행률 한 줄 (F-21) — getSummary 의 total/done (P-47), 검색·숨기기와 무관(P-49/D-28(a)) */}
-      <ProgressLine
-        total={summary?.total ?? 0}
-        done={summary?.done ?? 0}
-        isFuture={isFuture}
-        testID="dashboard-progress-line"
-      />
-
-      {/* 4. 접이식 검색 (F-22) + 완료된 일정 숨기기(F-25, v1.9) — 검색 아이콘 상시 렌더, 펼침 시에만 TextInput */}
-      <View style={styles.searchRow}>
-        <Pressable
-          onPress={toggleSearch}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: searchExpanded }}
-          accessibilityLabel={searchExpanded ? '일정 검색 닫기' : '일정 검색 열기'}
-          hitSlop={8}
-          style={styles.searchToggle}
-        >
-          <Text style={styles.searchToggleText}>{searchExpanded ? '검색 닫기' : '검색'}</Text>
-        </Pressable>
-        {searchExpanded ? (
-          <>
-            <TextInput
-              value={inlineQuery}
-              onChangeText={setInlineQuery}
-              autoFocus
-              placeholder="이 날짜의 일정 검색 (제목·메모)"
-              placeholderTextColor="#999"
-              accessibilityLabel="이 날짜의 일정 검색"
-              style={styles.searchInput}
+    <SafeAreaView edges={['top', 'left', 'right']} style={mobileStyles.screen}>
+      <FlatList
+        contentContainerStyle={[mobileStyles.content, styles.content]}
+        keyboardShouldPersistTaps="handled"
+        data={visible}
+        keyExtractor={(item) => String(item.id)}
+        refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.muted} onRefresh={async () => {
+          setRefreshing(true);
+          await load();
+          setRefreshing(false);
+        }} />}
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <BrandHeader>
+              <IconButton icon="search" label={searchExpanded ? '일정 검색 닫기' : '일정 검색 열기'}
+                expanded={searchExpanded} onPress={toggleSearch} />
+              <IconButton icon="bell" label="알림 권한 설정"
+                onPress={openNotificationSettings} />
+            </BrandHeader>
+            <View>
+              <Text style={mobileStyles.body}>{week.find((day) => day.date === referenceDate)?.label}</Text>
+              <Text accessibilityRole="header" style={mobileStyles.title}>{isToday ? '오늘은 뭐 할까요?' : '이날의 할 일'}</Text>
+            </View>
+            <ProgressLine
+              total={daySummary?.total ?? null}
+              done={daySummary?.done ?? 0}
+              isFuture={isFuture}
+              title={isToday ? '오늘의 할 일' : '이날의 할 일'}
+              testID="dashboard-progress-line"
             />
-            {inlineQuery.length > 0 ? (
-              <Pressable
-                onPress={() => setInlineQuery('')}
-                accessibilityLabel="검색어 지우기"
-                hitSlop={8}
-                style={styles.searchClear}
-              >
-                <Text style={styles.searchClearText}>✕</Text>
-              </Pressable>
-            ) : null}
-          </>
-        ) : (
-          <View style={styles.hideCompletedRow}>
-            <Text style={styles.hideCompletedLabel}>완료된 일정 숨기기</Text>
-            <Switch
-              value={hideCompleted}
-              onValueChange={() => void toggleHideCompleted()}
-              accessibilityLabel="완료된 일정 숨기기"
-              accessibilityRole="switch"
-            />
-          </View>
-        )}
-      </View>
-
-      {/* 5. 요약 상세 — 완료율(%) 존치(AC-46 회귀 방지, P-07). 미래 날짜여도 기존대로 산출 */}
-      <View style={styles.summaryDetail}>
-        <Text style={styles.summaryDetailText}>완료율 {summary?.completionRate ?? 0}%</Text>
-      </View>
-
-      {/* 6. 기준 날짜 일정 목록 — 완료 시 하단 이동(F-10 개정, v1.9) */}
-      <View style={{ flex: 1 }}>
-        <FlatList
-          style={{ flex: 1 }}
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: 96 }}
-          data={visible}
-          keyExtractor={(s) => String(s.id)}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={async () => {
-                setRefreshing(true);
-                await load();
-                setRefreshing(false);
-              }}
-            />
-          }
-          renderItem={({ item }) => {
-            // F-10 §7.3: 유형 배지 소스. categoriesById 미스는 방어적 상황(E-10-7) — 회색/"기타" 폴백.
-            const category = categoriesById.get(item.categoryId);
-            const badgeColor = category?.color ?? CATEGORY_COLOR_FALLBACK;
-            const badgeName = category?.name ?? '기타';
-            const rowLabel =
-              `${item.title}, ${hhmm(item.startAt)}, ` +
-              `우선순위 ${priorityLabel(item.priority)}, 유형 ${badgeName}`;
-            return (
-              <SwipeableRow
-                onEdit={() =>
-                  navigation.navigate(STACK_ROUTES.ScheduleEditor, { scheduleId: item.id })
-                }
-                onDelete={() => confirmDelete(item)}
-              >
-                <Pressable
-                  onPress={() =>
-                    navigation.navigate(STACK_ROUTES.ScheduleDetail, { scheduleId: item.id })
-                  }
-                  accessibilityLabel={rowLabel}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 12,
-                    paddingHorizontal: 16,
-                    paddingVertical: 14,
-                    borderBottomWidth: 1,
-                    borderBottomColor: '#f0f0f0',
-                    backgroundColor: '#fff',
-                  }}
-                >
-                  <Pressable
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: item.isDone }}
-                    hitSlop={8}
-                    onPress={() => void toggle(item)}
-                  >
-                    <Text style={{ fontSize: 20 }}>{item.isDone ? '☑' : '☐'}</Text>
+            <View style={[mobileStyles.card, styles.week]}>
+              <IconButton icon="left" label="전날" onPress={() => selectDate(stepReferenceDate(referenceDate, -1, tz))} />
+              {week.map(({ date, name, day, label }) => {
+                const selected = date === referenceDate;
+                return (
+                  <Pressable key={date} accessibilityRole="button" accessibilityLabel={label}
+                    accessibilityState={{ selected }} onPress={() => selectDate(date)} style={styles.weekDay}>
+                    <Text style={mobileStyles.muted}>{name}</Text>
+                    <Text style={[styles.weekNumber, selected && styles.selected]}>{day}</Text>
                   </Pressable>
-                  {/* 우선순위 점(F-07 §5.2) — 색만으로 구분하므로 접근성은 행 accessibilityLabel 이 대신 전달 */}
-                  <View
-                    accessibilityElementsHidden
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 4,
-                      backgroundColor: PRIORITY_COLORS[item.priority],
-                    }}
-                  />
-                  <Text style={{ width: 44, fontSize: 12, color: '#888' }}>{hhmm(item.startAt)}</Text>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      flex: 1,
-                      fontSize: 15,
-                      textDecorationLine: item.isDone ? 'line-through' : 'none',
-                      color: item.isDone ? '#999' : '#111',
-                    }}
-                  >
-                    {item.title}
+                );
+              })}
+              <IconButton icon="right" label="다음날" onPress={() => selectDate(stepReferenceDate(referenceDate, 1, tz))} />
+            </View>
+            {searchExpanded && (
+              <View style={styles.searchRow}>
+                <TextInput value={inlineQuery} onChangeText={setInlineQuery}
+                  placeholder="이 날짜의 일정 검색" placeholderTextColor={colors.muted}
+                  accessibilityLabel="이 날짜의 일정 검색" style={[mobileStyles.input, styles.searchInput]} />
+                {inlineQuery.length > 0 && (
+                  <Pressable onPress={() => setInlineQuery('')} accessibilityRole="button" style={styles.textAction}>
+                    <Text style={mobileStyles.label}>지우기</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+            <View style={styles.controls}>
+              {!isToday && (
+                <Pressable onPress={resetDashboardView} accessibilityRole="button" style={styles.textAction}>
+                  <Text style={mobileStyles.label}>오늘로</Text>
+                </Pressable>
+              )}
+              <Text style={mobileStyles.muted}>완료된 일정 숨기기</Text>
+              <Switch value={hideCompleted} onValueChange={() => void toggleHideCompleted()}
+                accessibilityLabel="완료된 일정 숨기기" trackColor={{ true: colors.peach }} />
+            </View>
+            <View style={[mobileStyles.card, styles.filters]}>
+              {filters.map(({ key, label, count }) => (
+                <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: status === key }}
+                  onPress={() => setStatus(key)} style={[styles.filter, status === key && styles.selected]}>
+                  <Text style={status === key ? mobileStyles.label : mobileStyles.body}>
+                    {label}{count === undefined ? '' : ` ${count}`}
                   </Text>
-                  {/* 유형 배지(F-06 §5.1) — 이름 텍스트 병기로 색맹 사용자도 식별 가능(WCAG 1.4.1) */}
-                  <View
-                    accessibilityElementsHidden
-                    style={{
-                      flexShrink: 0,
-                      paddingHorizontal: 8,
-                      paddingVertical: 2,
-                      borderRadius: 10,
-                      backgroundColor: badgeColor,
-                    }}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={{ color: '#fff', fontSize: 11, fontWeight: '600' }}
-                    >
-                      {badgeName}
-                    </Text>
-                  </View>
                 </Pressable>
-              </SwipeableRow>
-            );
-          }}
-          ListEmptyComponent={
-            initialLoading || loadError || !loaded ? null : emptyState === 'no-schedules' ? (
-              <View style={styles.centerBox}>
-                <Text style={styles.emptyText}>{DASHBOARD_EMPTY_TEXT}</Text>
-                <Pressable
-                  onPress={goAddSchedule}
-                  accessibilityRole="button"
-                  style={styles.emptyAction}
-                >
-                  <Text style={styles.emptyActionText}>일정 추가</Text>
-                </Pressable>
-              </View>
-            ) : emptyState === 'all-hidden' ? (
-              <View style={styles.centerBox}>
-                <Text style={styles.emptyText}>{DASHBOARD_ALL_HIDDEN_TEXT}</Text>
-                <Pressable
-                  onPress={() => void toggleHideCompleted()}
-                  accessibilityRole="button"
-                  style={styles.emptyAction}
-                >
-                  <Text style={styles.emptyActionText}>숨기기 해제</Text>
-                </Pressable>
-              </View>
-            ) : emptyState === 'no-search-results' ? (
-              <View style={styles.centerBox}>
-                <Text style={styles.emptyText}>{DASHBOARD_SEARCH_EMPTY_TEXT}</Text>
-                <Pressable
-                  onPress={() => setInlineQuery('')}
-                  accessibilityRole="button"
-                  style={styles.emptyAction}
-                >
-                  <Text style={styles.emptyActionText}>검색어 지우기</Text>
-                </Pressable>
-              </View>
-            ) : null
-          }
-        />
-
-        {/* F-17 인라인 인디케이터 — 콘텐츠(리스트) 영역만 대체. 날짜 네비게이션·FAB 는 유지 (§16.9.8 #2). 화면당 1개(E-17-8). */}
-        {initialLoading || loadError ? (
-          <View style={styles.overlay} pointerEvents={loadError ? 'auto' : 'none'}>
-            <BrandLoadingIndicator
-              variant="inline"
-              loading={initialLoading}
-              endReason={loadError ? 'error' : 'success'}
-              onRetry={retry}
-              testID="dashboard-loading"
-            />
-            {loadError ? (
-              <Pressable onPress={retry} accessibilityRole="button" style={{ marginTop: 4 }}>
-                <Text style={{ color: '#007AFF', fontWeight: '600' }}>
-                  일정을 불러오지 못했어요 · 다시 시도
-                </Text>
-              </Pressable>
-            ) : null}
+              ))}
+            </View>
           </View>
-        ) : null}
-      </View>
-
-      {/* 7. 일정 추가 FAB — 원형, 우측 하단. 기준 날짜가 오늘이 아니면 presetStartAt 동반(F-26 통일, AC-15, E-10-1) */}
-      <Pressable
-        onPress={goAddSchedule}
-        accessibilityLabel="일정 추가"
-        style={{
-          position: 'absolute',
-          right: 20,
-          bottom: 24,
-          width: 56,
-          height: 56,
-          borderRadius: 28,
-          backgroundColor: '#007AFF',
-          alignItems: 'center',
-          justifyContent: 'center',
-          shadowColor: '#000',
-          shadowOpacity: 0.25,
-          shadowRadius: 4,
-          shadowOffset: { width: 0, height: 2 },
-          elevation: 4,
-        }}
-      >
-        <Text style={{ color: '#fff', fontSize: 30, lineHeight: 32, marginTop: -2 }}>+</Text>
-      </Pressable>
-    </View>
+        }
+        renderItem={({ item }) => (
+          <SwipeableRow
+            onEdit={() => navigation.navigate(STACK_ROUTES.ScheduleEditor, { scheduleId: item.id })}
+            onDelete={() => confirmDelete(item)}
+          >
+            <ScheduleCard schedule={item} category={categoriesById.get(item.categoryId)} onToggle={() => void toggle(item)}
+              onOpen={() => navigation.navigate(STACK_ROUTES.ScheduleDetail, { scheduleId: item.id })} />
+          </SwipeableRow>
+        )}
+        ListEmptyComponent={
+          !loaded || loadError || initialLoading ? null : (
+            <View style={[mobileStyles.card, styles.empty]}>
+              {(status === 'done' && hideCompleted) || emptyState === 'all-hidden' ? (
+                <>
+                  <Text style={mobileStyles.muted}>{DASHBOARD_ALL_HIDDEN_TEXT}</Text>
+                  <Pressable onPress={() => void toggleHideCompleted()} accessibilityRole="button" style={styles.textAction}>
+                    <Text style={mobileStyles.label}>숨기기 해제</Text>
+                  </Pressable>
+                </>
+              ) : emptyState === 'no-schedules' ? (
+                <>
+                  <Text style={mobileStyles.muted}>{isToday ? DASHBOARD_EMPTY_TEXT : '선택한 날짜에 일정이 없습니다'}</Text>
+                  <Pressable onPress={goAddSchedule} accessibilityRole="button" style={styles.textAction}>
+                    <Text style={mobileStyles.label}>일정 추가</Text>
+                  </Pressable>
+                </>
+              ) : emptyState === 'no-search-results' ? (
+                <>
+                  <Text style={mobileStyles.muted}>
+                    {isToday ? DASHBOARD_SEARCH_EMPTY_TEXT : '선택한 날짜에 검색어와 일치하는 일정이 없습니다'}
+                  </Text>
+                  <Pressable onPress={() => { setInlineQuery(''); setDebouncedQuery(''); }} accessibilityRole="button" style={styles.textAction}>
+                    <Text style={mobileStyles.label}>검색어 지우기</Text>
+                  </Pressable>
+                </>
+              ) : <Text style={mobileStyles.muted}>이 상태의 일정이 없어요.</Text>}
+            </View>
+          )
+        }
+        ListFooterComponent={
+          <View style={styles.loading}>
+            <BrandLoadingIndicator variant="inline" loading={initialLoading}
+              endReason={loadError ? 'error' : 'success'} onRetry={retry} testID="dashboard-loading" />
+            {loadError && (
+              <Pressable onPress={retry} accessibilityRole="button" style={styles.textAction}>
+                <Text style={mobileStyles.label}>일정을 불러오지 못했어요 · 다시 시도</Text>
+              </Pressable>
+            )}
+          </View>
+        }
+      />
+      <AddScheduleButton onPress={goAddSchedule} />
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  // 날짜 네비게이션은 시각적으로 작게(F-20 v1.6, OI-15) — v1.10 대비 높이·타이포·아이콘 축소.
-  dateNav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
-  },
-  arrow: {
-    width: 28,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  arrowText: {
-    fontSize: 20,
-    color: '#007AFF',
-    lineHeight: 22,
-  },
-  dateLabelWrap: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  dateLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#111',
-  },
-  todayBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: '#eef4ff',
-  },
-  todayBtnText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#007AFF',
-  },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-  },
-  searchToggle: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-    backgroundColor: '#fff',
-  },
-  searchToggleText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#555',
-  },
-  searchInput: {
-    flex: 1,
-    height: 38,
-    marginLeft: 8,
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    fontSize: 14,
-    color: '#111',
-    backgroundColor: '#fff',
-  },
-  searchClear: {
-    marginLeft: 8,
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  searchClearText: {
-    fontSize: 15,
-    color: '#888',
-  },
-  // F-25(v1.9): 완료된 일정 숨기기 토글 — 검색이 접혀 있을 때 검색 버튼 옆에 배치.
-  hideCompletedRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    marginLeft: 8,
-    gap: 8,
-  },
-  hideCompletedLabel: {
-    fontSize: 12,
-    color: '#555',
-  },
-  summaryDetail: {
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-  },
-  summaryDetailText: {
-    fontSize: 13,
-    color: '#666',
-  },
-  centerBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-    gap: 12,
-  },
-  emptyText: {
-    fontSize: 15,
-    color: '#888',
-    textAlign: 'center',
-  },
-  emptyAction: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 16,
-    backgroundColor: '#007AFF',
-  },
-  emptyActionText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  overlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  content: { paddingBottom: 83, gap: 0 },
+  header: { gap: 10, marginBottom: 10 },
+  week: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4 },
+  weekDay: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  weekNumber: { color: colors.ink, fontSize: 15, fontWeight: '600', borderRadius: 8, overflow: 'hidden', paddingHorizontal: 3, paddingVertical: 4, textAlign: 'center', minWidth: 26 },
+  selected: { backgroundColor: colors.peach },
+  searchRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  searchInput: { flex: 1 },
+  controls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8, minHeight: 38 },
+  filters: { flexDirection: 'row', padding: 2 },
+  filter: { flex: 1, borderRadius: 13, paddingVertical: 7, paddingHorizontal: 5, minHeight: 37, alignItems: 'center', justifyContent: 'center' },
+  empty: { alignItems: 'center', padding: 14, gap: 3 },
+  textAction: { paddingHorizontal: 10, paddingVertical: 7, minHeight: 34, justifyContent: 'center' },
+  loading: { alignItems: 'center' },
 });

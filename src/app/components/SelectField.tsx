@@ -7,6 +7,7 @@
  * 순수 프레젠테이션 컴포넌트: `src/core/**`·서비스·`bindings.ts` 를 import 하지 않는다
  * (BrandLoadingIndicator 와 동일 원칙). 신규 의존성 없음 — RN 내장 `Pressable`/`Modal`/`Text` 만 사용.
  */
+import { colors } from './mobileDesign.tsx';
 import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { resolveSelectedLabel, type SelectOption } from './selectFieldLogic.ts';
@@ -73,7 +74,8 @@ export function SelectField<T>({ label, value, options, onChange, disabled }: Se
 const styles = StyleSheet.create({
   trigger: {
     borderWidth: 1,
-    borderColor: '#888',
+    borderColor: colors.border,
+    backgroundColor: colors.field,
     borderRadius: 4,
     padding: 8,
     marginTop: 4,
@@ -83,7 +85,7 @@ const styles = StyleSheet.create({
   },
   triggerText: {
     fontSize: 15,
-    color: '#333',
+    color: colors.ink,
   },
   backdrop: {
     flex: 1,
@@ -92,7 +94,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.3)',
   },
   sheet: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     paddingVertical: 8,
   },
@@ -102,6 +104,6 @@ const styles = StyleSheet.create({
   },
   optionText: {
     fontSize: 15,
-    color: '#333',
+    color: colors.ink,
   },
 });

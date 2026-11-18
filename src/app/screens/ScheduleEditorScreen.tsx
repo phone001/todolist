@@ -20,7 +20,7 @@
  *   `SelectField`(단일 선택)/`MultiSelectField`(다중 선택)로 교체한다. 값 도메인·상태·검증·
  *   서비스 계약은 전혀 변경하지 않는다 — 위젯 종류만 바뀐다.
  */
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Alert,
   Button,
@@ -28,6 +28,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Switch,
   Text,
   TextInput,
@@ -36,18 +37,31 @@ import {
 import DateTimePicker, {
   type DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { colors, Icon, IconButton, mobileStyles, type IconName } from '../components/mobileDesign.tsx';
 import { useServices } from '../bootstrap/AppContext.tsx';
 import { useShellStore } from '../state/stores.native.ts';
 import { SETTING_KEYS } from '../state/bindings.ts';
 import { ValidationError, AppError } from '../../core/domain/errors.ts';
 import type { Category, Priority, RecurrenceRule } from '../../core/domain/types.ts';
 import type { RootStackParamList, SavedScheduleResult } from '../navigation/routes.ts';
+import { useFocusEffect } from '@react-navigation/native';
+import { openNotificationSettings } from '../adapters/notifications/openNotificationSettings.native.ts';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { savedScheduleDestination } from '../navigation/savedSchedule.ts';
 import { REMINDER_OFFSET_PRESETS } from '../../core/domain/reminders.ts';
 import { SelectField } from '../components/SelectField.tsx';
 import { MultiSelectField } from '../components/MultiSelectField.tsx';
 import { resolveEditorErrors } from './scheduleEditorViewModel.ts';
+
+function EditorLabel({ icon, children }: { icon: IconName; children: string }) {
+  return (
+    <View style={styles.label}>
+      <Icon name={icon} size={19} />
+      <Text style={mobileStyles.label}>{children}</Text>
+    </View>
+  );
+}
 
 const PRIORITY_OPTIONS: Array<{ value: Priority; label: string }> = [
   { value: 'LOW', label: '낮음' },
@@ -118,7 +132,7 @@ type PickerMode = 'date' | 'time';
 // ── 컴포넌트 ───────────────────────────────────────────────────────────────────
 
 export function ScheduleEditorScreen({ route, navigation }: Props) {
-  const { schedules, settings, categories } = useServices();
+  const { schedules, settings, categories, notificationPermission } = useServices();
   const invalidate = useShellStore((s) => s.invalidate);
   const editingId = route.params?.scheduleId;
   const presetStartAt = route.params?.presetStartAt;
@@ -131,6 +145,38 @@ export function ScheduleEditorScreen({ route, navigation }: Props) {
   const [cats, setCats] = useState<Category[]>([]);
   /** 설정의 "알림 사용" 전역 스위치. false 면 알림 필드 비활성 + 저장 시 알림 미포함. */
   const [notifGloballyOn, setNotifGloballyOn] = useState(true);
+  const [notifSettingsLoaded, setNotifSettingsLoaded] = useState(false);
+  const notificationControlsEnabled = notifSettingsLoaded && notifGloballyOn;
+  const permissionRequest = useRef<Promise<unknown> | null>(null);
+
+  useFocusEffect(useCallback(() => {
+    return () => { permissionRequest.current = null; };
+  }, [editingId, presetStartAt]));
+
+  function requestNotificationPermission() {
+    if (!notificationControlsEnabled || permissionRequest.current || !navigation.isFocused()) return;
+    const request = notificationPermission.request();
+    permissionRequest.current = request;
+
+    void (async () => {
+      try {
+        const status = await request;
+        if (permissionRequest.current !== request || !navigation.isFocused()) return;
+        if (status === 'denied') {
+          Alert.alert('알림 권한이 꺼져 있습니다', '알림을 받으려면 기기 설정에서 권한을 허용해 주세요.', [
+            { text: '닫기', style: 'cancel' },
+            { text: '기기 설정 열기', onPress: openNotificationSettings },
+          ]);
+        }
+      } catch {
+        if (permissionRequest.current === request && navigation.isFocused()) {
+          Alert.alert('알림 권한을 확인할 수 없습니다', '일정은 저장할 수 있습니다. 알림 권한을 다시 확인해 주세요.');
+        }
+      } finally {
+        if (permissionRequest.current === request) permissionRequest.current = null;
+      }
+    })();
+  }
   /**
    * 시작 일시: epoch ms 단일 상태.
    * 신규 + presetStartAt(F-26/D-29(a), 구 OI-19 통일) → 완결된 프리필 값, 그 외 → 다음 정시.
@@ -193,6 +239,7 @@ export function ScheduleEditorScreen({ route, navigation }: Props) {
       setCats(list);
       const notifOn = parseJson<boolean>(notifRaw, true);
       setNotifGloballyOn(notifOn);
+      setNotifSettingsLoaded(true);
       if (!notifOn) setNotifyAtStart(false);
       // 신규 작성일 때만 설정 기본값 적용
       if (editingId === undefined) {
@@ -471,361 +518,384 @@ export function ScheduleEditorScreen({ route, navigation }: Props) {
 
   // ── 렌더 ──────────────────────────────────────────────────────────────────
   return (
-    <ScrollView contentContainerStyle={{ padding: 24, gap: 12 }}>
-      {/* 전역 오류 */}
-      {globalError ? (
-        <Text style={{ color: 'red', marginBottom: 4 }}>{globalError}</Text>
-      ) : null}
-
-      {/* 제목 */}
-      <Text style={{ fontWeight: 'bold' }}>제목 *</Text>
-      <TextInput
-        placeholder="제목"
-        value={title}
-        onChangeText={setTitle}
-        style={{ borderBottomWidth: 1, paddingVertical: 4 }}
-      />
-      {fieldErrors.title ? (
-        <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.title}</Text>
-      ) : null}
-
-      {/* 시작 일시 */}
-      <Text style={{ fontWeight: 'bold', marginTop: 8 }}>시작 일시 *</Text>
-      <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-        <Pressable
-          onPress={() => openPicker('start', 'date')}
-          style={{
-            flex: 1,
-            borderWidth: 1,
-            borderColor: '#888',
-            borderRadius: 4,
-            padding: 8,
-          }}
-        >
-          <Text>{formatEpochLabel(startAt).split(' ')[0]}</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => openPicker('start', 'time')}
-          style={{
-            flex: 1,
-            borderWidth: 1,
-            borderColor: '#888',
-            borderRadius: 4,
-            padding: 8,
-          }}
-        >
-          <Text>{formatEpochLabel(startAt).split(' ')[1]}</Text>
-        </Pressable>
-      </View>
-      {fieldErrors.startAt ? (
-        <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.startAt}</Text>
-      ) : null}
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={detailsExpanded ? '접기' : '자세히 등록'}
-        accessibilityState={{ expanded: detailsExpanded }}
-        onPress={() => setDetailsExpanded((expanded) => !expanded)}
-        style={{ paddingVertical: 12, alignSelf: 'flex-start' }}
-      >
-        <Text style={{ color: '#007AFF', fontWeight: '600' }}>
-          {detailsExpanded ? '접기' : '자세히 등록'}
+    <SafeAreaView style={mobileStyles.screen}>
+      <View style={styles.header}>
+        <IconButton icon="left" label="뒤로" onPress={() => navigation.goBack()} />
+        <Text accessible accessibilityRole="header" style={styles.heading}>
+          {editingId === undefined ? '할 일 추가' : '할 일 편집'}
         </Text>
-      </Pressable>
-
-      {detailsExpanded ? (
-        <View style={{ gap: 12 }}>
-          {/* 종료 일시 */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginTop: 8,
-            }}
-          >
-            <Text style={{ fontWeight: 'bold' }}>종료 일시</Text>
-            <Switch value={endAtEnabled} onValueChange={setEndAtEnabled} />
-          </View>
-          {endAtEnabled ? (
-            <>
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                <Pressable
-                  onPress={() => openPicker('end', 'date')}
-                  style={{
-                    flex: 1,
-                    borderWidth: 1,
-                    borderColor: '#888',
-                    borderRadius: 4,
-                    padding: 8,
-                  }}
-                >
-                  <Text>{formatEpochLabel(endAt).split(' ')[0]}</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => openPicker('end', 'time')}
-                  style={{
-                    flex: 1,
-                    borderWidth: 1,
-                    borderColor: '#888',
-                    borderRadius: 4,
-                    padding: 8,
-                  }}
-                >
-                  <Text>{formatEpochLabel(endAt).split(' ')[1]}</Text>
-                </Pressable>
-              </View>
-              {fieldErrors.endAt ? (
-                <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.endAt}</Text>
-              ) : null}
-            </>
-          ) : null}
-
-          {/* 내용/메모 */}
-          <Text style={{ fontWeight: 'bold', marginTop: 8 }}>내용 (선택)</Text>
-          <TextInput
-            placeholder="내용을 입력하세요"
-            value={memo}
-            onChangeText={setMemo}
-            multiline
-            numberOfLines={4}
-            style={{
-              borderWidth: 1,
-              borderColor: '#ccc',
-              borderRadius: 4,
-              padding: 8,
-              minHeight: 80,
-              textAlignVertical: 'top',
-            }}
-          />
-          {fieldErrors.memo ? (
-            <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.memo}</Text>
-          ) : null}
-
-          {/* 중요도 (v1.17: 셀렉트박스, §16.3.1) */}
-          <Text style={{ fontWeight: 'bold', marginTop: 8 }}>중요도</Text>
-          <SelectField<Priority>
-            label="중요도"
-            value={priority}
-            options={PRIORITY_OPTIONS}
-            onChange={setPriority}
-          />
-
-          {fieldErrors.priority ? (
-            <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.priority}</Text>
-          ) : null}
-
-          {/* 유형 (v1.17: 셀렉트박스, §16.3.1) */}
-          <Text style={{ fontWeight: 'bold', marginTop: 8 }}>유형</Text>
-          <SelectField<number | undefined>
-            label="유형"
-            value={categoryId}
-            options={cats.map((c) => ({ value: c.id, label: c.name }))}
-            onChange={setCategoryId}
-          />
-
-          {fieldErrors.categoryId ? (
-            <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.categoryId}</Text>
-          ) : null}
-
-          {/* 반복(F-24, v1.9, §16.3.1/§18.6 — v1.17: 셀렉트박스) */}
-          <Text style={{ fontWeight: 'bold', marginTop: 8 }}>반복</Text>
-          {editingId === undefined ? (
-            // 신규 생성 경로만 — 규칙 셀렉트박스 + 종료조건
-            <>
-              <SelectField<RecurrenceRule | null>
-                label="반복"
-                value={recurrenceRule}
-                options={RECURRENCE_RULE_OPTIONS}
-                onChange={setRecurrenceRule}
-              />
-              {recurrenceRule !== null ? (
-                <View style={{ marginTop: 8, gap: 8 }}>
-                  <View
-                    style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
-                  >
-                    <Text style={{ fontSize: 13, color: '#555' }}>종료 없음(무기한)</Text>
-                    <Switch value={recurrenceEndless} onValueChange={setRecurrenceEndless} />
-                  </View>
-                  {!recurrenceEndless ? (
-                    <Pressable
-                      onPress={() => openPicker('recurrenceEnd', 'date')}
-                      style={{ borderWidth: 1, borderColor: '#888', borderRadius: 4, padding: 8 }}
-                    >
-                      <Text>종료일: {formatDateOnlyLabel(recurrenceEndAt)}</Text>
-                    </Pressable>
-                  ) : null}
-                  <Text style={{ fontSize: 12, color: '#999' }}>
-                    생성 즉시 표시되는 회차#1 외의 회차는 이후 최대 60일 내로 순차 생성됩니다.
-                  </Text>
-                </View>
-              ) : null}
-              {fieldErrors.recurrence ? (
-                <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.recurrence}</Text>
-              ) : null}
-            </>
-          ) : existingRecurrenceParentId !== null ? (
-            // 수정 대상이 반복 회차 — 읽기 전용 표시 + "반복 설정 변경" 보조 액션(§18.5)
-            <View style={{ marginTop: 4, gap: 8 }}>
-              <Text style={{ fontSize: 13, color: '#555' }}>
-                이 일정은 반복 일정의 한 회차입니다(연결된 반복 일정). 제목·시각 등은 이 회차에만
-                적용되며, 반복 주기 자체를 바꾸려면 아래에서 변경하세요.
-              </Text>
-              <Pressable
-                onPress={() => setShowRecurrenceRuleEditor((v) => !v)}
-                style={{
-                  paddingVertical: 8,
-                  paddingHorizontal: 12,
-                  borderRadius: 8,
-                  borderWidth: 1,
-                  borderColor: '#007AFF',
-                  alignSelf: 'flex-start',
-                }}
-              >
-                <Text style={{ color: '#007AFF', fontWeight: '600' }}>반복 설정 변경</Text>
-              </Pressable>
-              {showRecurrenceRuleEditor ? (
-                <View style={{ gap: 8, borderWidth: 1, borderColor: '#eee', borderRadius: 8, padding: 12 }}>
-                  <SelectField<RecurrenceRule | null>
-                    label="반복"
-                    value={recurrenceRule}
-                    options={RECURRENCE_RULE_OPTIONS.filter((o) => o.value !== null)}
-                    onChange={setRecurrenceRule}
-                  />
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Text style={{ fontSize: 13, color: '#555' }}>종료 없음(무기한)</Text>
-                    <Switch value={recurrenceEndless} onValueChange={setRecurrenceEndless} />
-                  </View>
-                  {!recurrenceEndless ? (
-                    <Pressable
-                      onPress={() => openPicker('recurrenceEnd', 'date')}
-                      style={{ borderWidth: 1, borderColor: '#888', borderRadius: 4, padding: 8 }}
-                    >
-                      <Text>종료일: {formatDateOnlyLabel(recurrenceEndAt)}</Text>
-                    </Pressable>
-                  ) : null}
-                  {fieldErrors.recurrence ? (
-                    <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.recurrence}</Text>
-                  ) : null}
-                  <Button
-                    title="반복 설정 저장"
-                    disabled={recurrenceRule === null}
-                    onPress={() => void saveRecurrenceRuleChange()}
-                  />
-                </View>
-              ) : null}
-            </View>
-          ) : (
-            <Text style={{ fontSize: 13, color: '#999', marginTop: 4 }}>없음</Text>
-          )}
-
-          {/* 알림 여부 */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginTop: 8,
-            }}
-          >
-            <Text style={{ fontWeight: 'bold', color: notifGloballyOn ? '#111' : '#aaa' }}>시작 시 알림</Text>
-            <Switch
-              value={notifGloballyOn && notifyAtStart}
-              disabled={!notifGloballyOn}
-              onValueChange={setNotifyAtStart}
-            />
-          </View>
-          {!notifGloballyOn ? (
-            <Text style={{ fontSize: 12, color: '#999' }}>
-              설정에서 "알림 사용"이 꺼져 있어 이 일정에는 알림이 걸리지 않습니다.
-            </Text>
-          ) : null}
-
-          {fieldErrors.notifyAtStart ? (
-            <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.notifyAtStart}</Text>
-          ) : null}
-
-          {/* 사전 알림 프리셋(F-08 §6.1, D-24 — 자유 입력 없음 / v1.17: 셀렉트박스, D-31(a)).
-              전역 알림 off 면 비활성 표시 */}
-          <Text style={{ fontWeight: 'bold', marginTop: 8, color: notifGloballyOn ? '#111' : '#aaa' }}>
-            사전 알림
-          </Text>
-          <MultiSelectField
-            label="사전 알림"
-            values={reminderOffsets}
-            options={REMINDER_OFFSET_PRESETS.map((p) => ({ value: p.minutes, label: p.label }))}
-            onChange={setReminderOffsets}
-            disabled={!notifGloballyOn}
-          />
-
-          {fieldErrors.reminderOffsets ? (
-            <Text style={{ color: 'red', fontSize: 12 }}>{fieldErrors.reminderOffsets}</Text>
-          ) : null}
-        </View>
-      ) : null}
-
-      {/* 저장 버튼 */}
-      <View style={{ marginTop: 16 }}>
-        <Button title="저장" onPress={save} />
+        <Pressable accessible accessibilityRole="button" accessibilityLabel="취소"
+          onPress={() => navigation.goBack()} style={styles.cancel}>
+          <Text style={mobileStyles.label}>취소</Text>
+        </Pressable>
       </View>
+      <ScrollView contentContainerStyle={[mobileStyles.content, styles.content]} keyboardShouldPersistTaps="handled">
+        {/* 전역 오류 */}
+        {globalError ? (
+          <Text style={{ color: colors.danger, marginBottom: 4 }}>{globalError}</Text>
+        ) : null}
 
-      {/* ── DateTimePicker ──────────────────────────────────────────────────── */}
-      {pickerVisible && Platform.OS === 'android' ? (
-        <DateTimePicker
-          value={tempDate}
-          mode={pickerMode}
-          display="default"
-          onChange={onPickerChange}
-        />
-      ) : null}
-
-      {/* iOS: Modal 안에 인라인 피커 */}
-      {Platform.OS === 'ios' ? (
-        <Modal
-          visible={pickerVisible}
-          transparent
-          animationType="slide"
-          onRequestClose={onIOSCancel}
+        <View style={[mobileStyles.card, styles.field]}>
+          <EditorLabel icon="edit">제목 *</EditorLabel>
+          <TextInput accessibilityLabel="제목" placeholder="어떤 일을 할까요?" placeholderTextColor={colors.muted}
+            value={title} onChangeText={setTitle} style={mobileStyles.input} />
+          {fieldErrors.title && <Text style={styles.error}>{fieldErrors.title}</Text>}
+        </View>
+        <View style={[mobileStyles.card, styles.field]}>
+          <EditorLabel icon="calendar">시작 일시 *</EditorLabel>
+          <View style={styles.dateRow}>
+            <Pressable onPress={() => openPicker('start', 'date')} accessibilityRole="button"
+              accessibilityLabel={`시작 날짜 ${formatEpochLabel(startAt).split(' ')[0]}`} style={[mobileStyles.input, styles.dateButton]}>
+              <Text style={mobileStyles.body}>{formatEpochLabel(startAt).split(' ')[0]}</Text>
+            </Pressable>
+            <Pressable onPress={() => openPicker('start', 'time')} accessibilityRole="button"
+              accessibilityLabel={`시작 시각 ${formatEpochLabel(startAt).split(' ')[1]}`} style={[mobileStyles.input, styles.dateButton]}>
+              <Text style={mobileStyles.body}>{formatEpochLabel(startAt).split(' ')[1]}</Text>
+              <Icon name="clock" size={16} />
+            </Pressable>
+          </View>
+          {fieldErrors.startAt && <Text style={styles.error}>{fieldErrors.startAt}</Text>}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={detailsExpanded ? '접기' : '자세히 등록'}
+          accessibilityState={{ expanded: detailsExpanded }}
+          onPress={() => setDetailsExpanded((expanded) => !expanded)}
+          style={[mobileStyles.card, styles.expand]}
         >
-          <View
-            style={{
-              flex: 1,
-              justifyContent: 'flex-end',
-              backgroundColor: 'rgba(0,0,0,0.3)',
-            }}
-          >
-            <View style={{ backgroundColor: '#fff', borderRadius: 12, padding: 16 }}>
-              {/* 툴바 */}
+          <Text style={mobileStyles.label}>{detailsExpanded ? '접기' : '자세히 등록'}</Text>
+          <Icon name={detailsExpanded ? 'left' : 'right'} size={17} />
+        </Pressable>
+
+        {detailsExpanded ? (
+          <View style={{ gap: 12 }}>
+            <View style={[mobileStyles.card, styles.field]}>
               <View
                 style={{
                   flexDirection: 'row',
+                  alignItems: 'center',
                   justifyContent: 'space-between',
-                  marginBottom: 8,
+                  marginTop: 8,
                 }}
               >
-                <Pressable onPress={onIOSCancel}>
-                  <Text style={{ color: '#888', fontSize: 16 }}>취소</Text>
-                </Pressable>
-                <Text style={{ color: '#111', fontWeight: 'bold', fontSize: 16 }}>
-                  {pickerMode === 'date' ? '날짜 선택' : '시각 선택'}
-                </Text>
-                <Pressable onPress={onIOSConfirm}>
-                  <Text style={{ color: '#007AFF', fontSize: 16 }}>확인</Text>
-                </Pressable>
+                <EditorLabel icon="calendar">종료 일시</EditorLabel>
+                <Switch trackColor={{ true: colors.peach }} accessibilityLabel="종료 일시 사용" value={endAtEnabled} onValueChange={setEndAtEnabled} />
               </View>
-              <DateTimePicker
-                value={tempDate}
-                mode={pickerMode}
-                display="spinner"
-                themeVariant="light"
-                textColor="#111"
-                onChange={onPickerChange}
-                style={{ height: 200 }}
+              {endAtEnabled ? (
+                <>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                    <Pressable
+                      onPress={() => openPicker('end', 'date')}
+                      style={{
+                        flex: 1,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        borderRadius: 4,
+                        padding: 8,
+                      }}
+                    >
+                      <Text>{formatEpochLabel(endAt).split(' ')[0]}</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => openPicker('end', 'time')}
+                      style={{
+                        flex: 1,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        borderRadius: 4,
+                        padding: 8,
+                      }}
+                    >
+                      <Text>{formatEpochLabel(endAt).split(' ')[1]}</Text>
+                    </Pressable>
+                  </View>
+                  {fieldErrors.endAt ? (
+                    <Text style={{ color: colors.danger, fontSize: 12 }}>{fieldErrors.endAt}</Text>
+                  ) : null}
+                </>
+              ) : null}
+
+            </View>
+
+            <View style={[mobileStyles.card, styles.field]}>
+              <EditorLabel icon="edit">내용 (선택)</EditorLabel>
+              <TextInput
+                accessibilityLabel="내용"
+                placeholder="내용을 입력하세요"
+                placeholderTextColor={colors.muted}
+                value={memo}
+                onChangeText={setMemo}
+                multiline
+                numberOfLines={4}
+                style={[mobileStyles.input, styles.memo]}
               />
+              {fieldErrors.memo ? (
+                <Text style={{ color: colors.danger, fontSize: 12 }}>{fieldErrors.memo}</Text>
+              ) : null}
+
+            </View>
+
+            <View style={[mobileStyles.card, styles.field]}>
+              <EditorLabel icon="todo">중요도</EditorLabel>
+              <SelectField<Priority>
+                label="중요도"
+                value={priority}
+                options={PRIORITY_OPTIONS}
+                onChange={setPriority}
+              />
+
+              {fieldErrors.priority ? (
+                <Text style={{ color: colors.danger, fontSize: 12 }}>{fieldErrors.priority}</Text>
+              ) : null}
+
+            </View>
+
+            <View style={[mobileStyles.card, styles.field]}>
+              <EditorLabel icon="layers">유형</EditorLabel>
+              <SelectField<number | undefined>
+                label="유형"
+                value={categoryId}
+                options={cats.map((c) => ({ value: c.id, label: c.name }))}
+                onChange={setCategoryId}
+              />
+
+              {fieldErrors.categoryId ? (
+                <Text style={{ color: colors.danger, fontSize: 12 }}>{fieldErrors.categoryId}</Text>
+              ) : null}
+
+            </View>
+
+            <View style={[mobileStyles.card, styles.field]}>
+              <EditorLabel icon="repeat">반복</EditorLabel>
+              {editingId === undefined ? (
+                // 신규 생성 경로만 — 규칙 셀렉트박스 + 종료조건
+                <>
+                  <SelectField<RecurrenceRule | null>
+                    label="반복"
+                    value={recurrenceRule}
+                    options={RECURRENCE_RULE_OPTIONS}
+                    onChange={setRecurrenceRule}
+                  />
+                  {recurrenceRule !== null ? (
+                    <View style={{ marginTop: 8, gap: 8 }}>
+                      <View
+                        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+                      >
+                        <Text style={{ fontSize: 13, color: colors.muted }}>종료 없음(무기한)</Text>
+                        <Switch trackColor={{ true: colors.peach }} accessibilityLabel="종료 없음" value={recurrenceEndless} onValueChange={setRecurrenceEndless} />
+                      </View>
+                      {!recurrenceEndless ? (
+                        <Pressable
+                          onPress={() => openPicker('recurrenceEnd', 'date')}
+                          style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 4, padding: 8 }}
+                        >
+                          <Text>종료일: {formatDateOnlyLabel(recurrenceEndAt)}</Text>
+                        </Pressable>
+                      ) : null}
+                      <Text style={{ fontSize: 12, color: colors.muted }}>
+                        생성 즉시 표시되는 회차#1 외의 회차는 이후 최대 60일 내로 순차 생성됩니다.
+                      </Text>
+                    </View>
+                  ) : null}
+                  {fieldErrors.recurrence ? (
+                    <Text style={{ color: colors.danger, fontSize: 12 }}>{fieldErrors.recurrence}</Text>
+                  ) : null}
+                </>
+              ) : existingRecurrenceParentId !== null ? (
+                // 수정 대상이 반복 회차 — 읽기 전용 표시 + "반복 설정 변경" 보조 액션(§18.5)
+                <View style={{ marginTop: 4, gap: 8 }}>
+                  <Text style={{ fontSize: 13, color: colors.muted }}>
+                    이 일정은 반복 일정의 한 회차입니다(연결된 반복 일정). 제목·시각 등은 이 회차에만
+                    적용되며, 반복 주기 자체를 바꾸려면 아래에서 변경하세요.
+                  </Text>
+                  <Pressable
+                    onPress={() => setShowRecurrenceRuleEditor((v) => !v)}
+                    style={{
+                      paddingVertical: 8,
+                      paddingHorizontal: 12,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: colors.ink,
+                      alignSelf: 'flex-start',
+                    }}
+                  >
+                    <Text style={{ color: colors.ink, fontWeight: '600' }}>반복 설정 변경</Text>
+                  </Pressable>
+                  {showRecurrenceRuleEditor ? (
+                    <View style={{ gap: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 12 }}>
+                      <SelectField<RecurrenceRule | null>
+                        label="반복"
+                        value={recurrenceRule}
+                        options={RECURRENCE_RULE_OPTIONS.filter((o) => o.value !== null)}
+                        onChange={setRecurrenceRule}
+                      />
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Text style={{ fontSize: 13, color: colors.muted }}>종료 없음(무기한)</Text>
+                        <Switch trackColor={{ true: colors.peach }} accessibilityLabel="종료 없음" value={recurrenceEndless} onValueChange={setRecurrenceEndless} />
+                      </View>
+                      {!recurrenceEndless ? (
+                        <Pressable
+                          onPress={() => openPicker('recurrenceEnd', 'date')}
+                          style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 4, padding: 8 }}
+                        >
+                          <Text>종료일: {formatDateOnlyLabel(recurrenceEndAt)}</Text>
+                        </Pressable>
+                      ) : null}
+                      {fieldErrors.recurrence ? (
+                        <Text style={{ color: colors.danger, fontSize: 12 }}>{fieldErrors.recurrence}</Text>
+                      ) : null}
+                      <Button
+                      color={colors.ink}
+                        title="반복 설정 저장"
+                        disabled={recurrenceRule === null}
+                        onPress={() => void saveRecurrenceRuleChange()}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              ) : (
+                <Text style={{ fontSize: 13, color: colors.muted, marginTop: 4 }}>없음</Text>
+              )}
+
+            </View>
+
+            <View style={[mobileStyles.card, styles.field]}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginTop: 8,
+                }}
+              >
+                <EditorLabel icon="bell">시작 시 알림</EditorLabel>
+                <Switch
+                  value={notifGloballyOn && notifyAtStart}
+                  accessibilityLabel="시작 시 알림"
+                  trackColor={{ true: colors.peach }}
+                  disabled={!notificationControlsEnabled}
+                  onValueChange={(enabled) => {
+                    setNotifyAtStart(enabled);
+                    if (enabled && !notifyAtStart) requestNotificationPermission();
+                  }}
+                />
+              </View>
+              {!notifGloballyOn ? (
+                <Text style={{ fontSize: 12, color: colors.muted }}>
+                  설정에서 "알림 사용"이 꺼져 있어 이 일정에는 알림이 걸리지 않습니다.
+                </Text>
+              ) : null}
+
+              {fieldErrors.notifyAtStart ? (
+                <Text style={{ color: colors.danger, fontSize: 12 }}>{fieldErrors.notifyAtStart}</Text>
+              ) : null}
+
+              {/* 사전 알림 프리셋(F-08 §6.1, D-24 — 자유 입력 없음 / v1.17: 셀렉트박스, D-31(a)).
+                  전역 알림 off 면 비활성 표시 */}
+              <Text style={{ fontWeight: 'bold', marginTop: 8, color: notifGloballyOn ? colors.ink : colors.muted }}>
+                사전 알림
+              </Text>
+              <MultiSelectField
+                label="사전 알림"
+                values={reminderOffsets}
+                options={REMINDER_OFFSET_PRESETS.map((p) => ({ value: p.minutes, label: p.label }))}
+                onChange={(offsets) => {
+                  setReminderOffsets(offsets);
+                  if (offsets.some((offset) => !reminderOffsets.includes(offset))) {
+                    requestNotificationPermission();
+                  }
+                }}
+                disabled={!notificationControlsEnabled}
+              />
+
+              {fieldErrors.reminderOffsets ? (
+                <Text style={{ color: colors.danger, fontSize: 12 }}>{fieldErrors.reminderOffsets}</Text>
+              ) : null}
             </View>
           </View>
-        </Modal>
-      ) : null}
-    </ScrollView>
+        ) : null}
+
+        {/* 저장 버튼 */}
+        <View style={styles.save}>
+          <Pressable onPress={save} accessibilityRole="button" style={mobileStyles.action}>
+            <Text style={mobileStyles.actionText}>{editingId === undefined ? '할 일 추가하기' : '변경 사항 저장'}</Text>
+          </Pressable>
+        </View>
+
+        {/* ── DateTimePicker ──────────────────────────────────────────────────── */}
+        {pickerVisible && Platform.OS === 'android' ? (
+          <DateTimePicker
+            value={tempDate}
+            mode={pickerMode}
+            display="default"
+            onChange={onPickerChange}
+          />
+        ) : null}
+
+        {/* iOS: Modal 안에 인라인 피커 */}
+        {Platform.OS === 'ios' ? (
+          <Modal
+            visible={pickerVisible}
+            transparent
+            animationType="slide"
+            onRequestClose={onIOSCancel}
+          >
+            <View
+              style={{
+                flex: 1,
+                justifyContent: 'flex-end',
+                backgroundColor: 'rgba(0,0,0,0.3)',
+              }}
+            >
+              <View style={{ backgroundColor: colors.surface, borderRadius: 12, padding: 16 }}>
+                {/* 툴바 */}
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    marginBottom: 8,
+                  }}
+                >
+                  <Pressable onPress={onIOSCancel}>
+                    <Text style={{ color: colors.muted, fontSize: 16 }}>취소</Text>
+                  </Pressable>
+                  <Text style={{ color: '#111', fontWeight: 'bold', fontSize: 16 }}>
+                    {pickerMode === 'date' ? '날짜 선택' : '시각 선택'}
+                  </Text>
+                  <Pressable onPress={onIOSConfirm}>
+                    <Text style={{ color: colors.ink, fontSize: 16 }}>확인</Text>
+                  </Pressable>
+                </View>
+                <DateTimePicker
+                  value={tempDate}
+                  mode={pickerMode}
+                  display="spinner"
+                  themeVariant="light"
+                  textColor="#111"
+                  onChange={onPickerChange}
+                  style={{ height: 200 }}
+                />
+              </View>
+            </View>
+          </Modal>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
+
+
+const styles = StyleSheet.create({
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
+  heading: { flex: 1, color: colors.ink, fontSize: 21, fontWeight: '800', textAlign: 'center' },
+  cancel: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  content: { flexGrow: 1 },
+  field: { padding: 12, gap: 8 },
+  label: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  dateRow: { flexDirection: 'row', gap: 8 },
+  dateButton: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  expand: { minHeight: 44, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  memo: { minHeight: 80, textAlignVertical: 'top' },
+  error: { color: colors.danger, fontSize: 12 },
+  save: { marginTop: 'auto', paddingTop: 12 },
+});

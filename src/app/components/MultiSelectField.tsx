@@ -9,6 +9,7 @@
  * 신규 의존성 없음 — RN 내장 `Pressable`/`Modal`/`Text` 만 사용.
  * 옵션 행을 탭해도 모달이 자동으로 닫히지 않는다(다중 선택) — 하단 "닫기" 액션으로 확정한다.
  */
+import { colors } from './mobileDesign.tsx';
 import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
@@ -53,7 +54,8 @@ export function MultiSelectField({ label, values, options, onChange, disabled }:
                 <Pressable
                   key={o.value}
                   accessibilityRole="checkbox"
-                  accessibilityState={{ checked }}
+                  accessibilityState={{ checked, disabled: !!disabled }}
+                  disabled={disabled}
                   onPress={() => onChange(toggleMultiSelectValue(values, o.value))}
                   style={styles.option}
                 >
@@ -81,7 +83,8 @@ export function MultiSelectField({ label, values, options, onChange, disabled }:
 const styles = StyleSheet.create({
   trigger: {
     borderWidth: 1,
-    borderColor: '#888',
+    borderColor: colors.border,
+    backgroundColor: colors.field,
     borderRadius: 4,
     padding: 8,
     marginTop: 4,
@@ -91,7 +94,7 @@ const styles = StyleSheet.create({
   },
   triggerText: {
     fontSize: 15,
-    color: '#333',
+    color: colors.ink,
   },
   backdrop: {
     flex: 1,
@@ -100,7 +103,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.3)',
   },
   sheet: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     paddingVertical: 8,
   },
@@ -110,17 +113,17 @@ const styles = StyleSheet.create({
   },
   optionText: {
     fontSize: 15,
-    color: '#333',
+    color: colors.ink,
   },
   closeButton: {
     paddingVertical: 12,
     marginTop: 4,
     alignItems: 'center',
     borderTopWidth: 1,
-    borderTopColor: '#eee',
+    borderTopColor: colors.border,
   },
   closeText: {
-    color: '#007AFF',
+    color: colors.ink,
     fontWeight: '600',
   },
 });

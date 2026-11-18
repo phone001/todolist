@@ -25,7 +25,6 @@ export const STACK_ROUTES = {
   ScheduleEditor: 'ScheduleEditor',
   Search: 'Search',
   CategoryManager: 'CategoryManager',
-  Permissions: 'Permissions',
 } as const;
 
 export type TabRouteName = (typeof TAB_ROUTES)[keyof typeof TAB_ROUTES];
@@ -48,7 +47,6 @@ export interface RootStackParamList {
    */
   Search: { initialQuery?: string } | undefined;
   CategoryManager: undefined;
-  Permissions: { from?: 'onboarding' | 'settings' } | undefined;
 }
 
 export interface SavedScheduleResult {

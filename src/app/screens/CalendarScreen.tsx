@@ -9,7 +9,7 @@
  * 바인딩: ScheduleService.findInRange / toggleDone → list·dashboard 무효화.
  * 환경 제약: react / react-native 의존 → 파이프라인 미실행(정적 리뷰).
  */
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -18,8 +18,11 @@ import { useShellStore } from '../state/stores.native.ts';
 import { STACK_ROUTES, type RootStackParamList, type TabParamList } from '../navigation/routes.ts';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { parseSavedSchedule, savedCalendarView } from '../navigation/savedSchedule.ts';
-import type { Schedule } from '../../core/domain/types.ts';
+import type { Category, Schedule } from '../../core/domain/types.ts';
 import { combineDateWithTimeOfDay } from '../../core/domain/time.ts';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { CATEGORY_COLOR_FALLBACK } from '../../core/domain/categoryColor.ts';
+import { AddScheduleButton, BrandHeader, BrandMark, colors, IconButton, mobileStyles, ScheduleCard } from '../components/mobileDesign.tsx';
 import { BrandLoadingIndicator } from '../components/BrandLoadingIndicator.tsx';
 
 type CalendarNavProp = NativeStackNavigationProp<RootStackParamList>;
@@ -36,7 +39,7 @@ function dayKeyOfTs(ts: number): number {
 }
 
 export function CalendarScreen() {
-  const { schedules, clock } = useServices();
+  const { schedules, clock, categories } = useServices();
   const invalidate = useShellStore((s) => s.invalidate);
   const clearStale = useShellStore((s) => s.clearStale);
   const navigation = useNavigation<CalendarNavProp>();
@@ -54,8 +57,9 @@ export function CalendarScreen() {
 
   const [view, setView] = useState(() => ({ y: today.y, m: today.m }));
   const [selKey, setSelKey] = useState(todayKey);
-  const [selLabel, setSelLabel] = useState({ m: today.m + 1, d: today.d });
   const [monthItems, setMonthItems] = useState<Schedule[]>([]);
+  const [loadedMonth, setLoadedMonth] = useState<typeof view | null>(null);
+  const [categoriesById, setCategoriesById] = useState(new Map<number, Category>());
   const [pickerOpen, setPickerOpen] = useState(false);
   // F-17: 월/기간 전환 로딩 상태(인라인 인디케이터 소스).
   const [loadingMonth, setLoadingMonth] = useState(true);
@@ -78,31 +82,13 @@ export function CalendarScreen() {
     });
   }, [navigation, selectedDateAtMidnight, clock]);
 
-  // 헤더 우측: 🔍 전역 검색(F-11, v1.12 D-20(a)/P-54) + 「+」ScheduleEditor 신규 작성
-  // (F-01, logic §16.2, §16.3). v1.9(F-26): 선택 날짜 프리필 — selKey 변경 시 클로저 갱신 위해 deps 포함.
-  useLayoutEffect(() => {
-    navigation.setOptions({
-      headerRight: () => (
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Pressable
-            onPress={() => navigation.navigate(STACK_ROUTES.Search)}
-            accessibilityLabel="일정 검색"
-            accessibilityRole="button"
-            style={{ paddingHorizontal: 12 }}
-          >
-            <Text style={{ fontSize: 20 }}>🔍</Text>
-          </Pressable>
-          <Pressable
-            onPress={goAddSchedule}
-            accessibilityLabel="일정 추가"
-            style={{ paddingHorizontal: 12 }}
-          >
-            <Text style={{ fontSize: 24 }}>+</Text>
-          </Pressable>
-        </View>
-      ),
-    });
-  }, [navigation, goAddSchedule]);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void categories.list().then((list) => {
+      if (active) setCategoriesById(new Map(list.map((category) => [category.id, category])));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [categories]));
 
   const load = useCallback(async (month = view) => {
     const seq = ++loadSeqRef.current;
@@ -114,13 +100,14 @@ export function CalendarScreen() {
       const page = await schedules.findInRange(start, end, undefined, 'startAt', 500, null);
       if (seq !== loadSeqRef.current) return;
       setMonthItems(page.items);
+      setLoadedMonth(month);
     } catch {
       // 로드 실패 → 마지막 캐시 유지 + 에러/재시도 (E-02-2, E-17-7)
       if (seq === loadSeqRef.current) setMonthError(true);
     } finally {
       if (seq === loadSeqRef.current) setLoadingMonth(false);
     }
-  }, [schedules, view.y, view.m]);
+  }, [schedules, view]);
 
   useEffect(() => {
     void load();
@@ -139,7 +126,6 @@ export function CalendarScreen() {
           ++loadSeqRef.current;
           setView(next.view);
           setSelKey(next.selKey);
-          setSelLabel(next.selLabel);
           clearStale('list');
           void load(next.view);
           return;
@@ -152,19 +138,29 @@ export function CalendarScreen() {
     }, [load, clearStale, route.params?.savedSchedule, tabNavigation]),
   );
 
-  const daysWithItems = useMemo(() => {
-    const set = new Set<number>();
-    for (const s of monthItems) set.add(dayKeyOfTs(s.startAt));
-    return set;
-  }, [monthItems]);
+  const monthMatches = loadedMonth?.y === view.y && loadedMonth?.m === view.m;
+  const { days, categoryIds } = useMemo(() => {
+    const monthDays = new Map<number, { categories: Set<number>; items: Schedule[] }>();
+    const monthCategories = new Set<number>();
+    if (monthMatches) {
+      for (const item of monthItems) {
+        const key = dayKeyOfTs(item.startAt);
+        const day = monthDays.get(key) ?? { categories: new Set<number>(), items: [] };
+        day.categories.add(item.categoryId);
+        day.items.push(item);
+        monthDays.set(key, day);
+        monthCategories.add(item.categoryId);
+      }
+    }
+    return { days: monthDays, categoryIds: monthCategories };
+  }, [monthItems, monthMatches]);
+  const selectedItems = days.get(selKey)?.items ?? [];
 
-  const selectedItems = useMemo(
-    () =>
-      monthItems
-        .filter((s) => dayKeyOfTs(s.startAt) === selKey)
-        .sort((a, b) => a.startAt - b.startAt),
-    [monthItems, selKey],
-  );
+  const categoryColor = (id: number) => categoriesById.get(id)?.color ?? CATEGORY_COLOR_FALLBACK;
+  const categoryName = (id: number) => categoriesById.get(id)?.name ?? '기타';
+  const selectedLabel = new Date(selectedDateAtMidnight()).toLocaleDateString('ko-KR', {
+    month: 'long', day: 'numeric', weekday: 'long',
+  });
 
   const weeks = useMemo(() => {
     const firstWeekday = new Date(view.y, view.m, 1).getDay();
@@ -187,13 +183,11 @@ export function CalendarScreen() {
 
   const pickDay = (d: number) => {
     setSelKey(dayKey(view.y, view.m, d));
-    setSelLabel({ m: view.m + 1, d });
   };
 
   const goToday = () => {
     setView({ y: today.y, m: today.m });
     setSelKey(todayKey);
-    setSelLabel({ m: today.m + 1, d: today.d });
     setPickerOpen(false);
   };
 
@@ -208,251 +202,140 @@ export function CalendarScreen() {
   };
 
   return (
-    <View style={{ flex: 1 }}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
-        {/* 월 헤더 */}
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingHorizontal: 16,
-            paddingVertical: 12,
-          }}
-        >
-          <Pressable onPress={() => shiftMonth(-1)} hitSlop={10} style={{ padding: 6 }}>
-            <Text style={{ fontSize: 20 }}>◀</Text>
+    <SafeAreaView edges={['top', 'left', 'right']} style={mobileStyles.screen}>
+      <ScrollView contentContainerStyle={[mobileStyles.content, styles.content]}>
+        <BrandHeader>
+          <IconButton icon="search" label="일정 검색" onPress={() => navigation.navigate(STACK_ROUTES.Search)} />
+        </BrandHeader>
+        <View style={styles.titleRow}>
+          <BrandMark size={46} />
+          <Text accessibilityRole="header" style={mobileStyles.title}>캘린더</Text>
+        </View>
+        <View style={styles.monthHeader}>
+          <IconButton icon="left" label="이전 달" onPress={() => shiftMonth(-1)} />
+          <Pressable onPress={() => setPickerOpen(true)} accessibilityRole="button" accessibilityLabel={`${view.y}년 ${view.m + 1}월, 연도 및 월 선택`}
+            style={styles.monthLabel}>
+            <Text style={mobileStyles.label}>{view.y}년 {view.m + 1}월</Text>
           </Pressable>
-          <Pressable onPress={() => setPickerOpen(true)} accessibilityLabel="연도·월 선택">
-            <Text style={{ fontSize: 18, fontWeight: '700' }}>
-              {view.y}년 {view.m + 1}월
-            </Text>
-          </Pressable>
-          <Pressable onPress={() => shiftMonth(1)} hitSlop={10} style={{ padding: 6 }}>
-            <Text style={{ fontSize: 20 }}>▶</Text>
+          <IconButton icon="right" label="다음 달" onPress={() => shiftMonth(1)} />
+          <Pressable onPress={goToday} accessibilityRole="button" style={styles.today}>
+            <Text style={mobileStyles.label}>오늘</Text>
           </Pressable>
         </View>
-
-        {/* 요일 */}
-        <View style={{ flexDirection: 'row', paddingHorizontal: 8 }}>
-          {WEEKDAYS.map((w, i) => (
-            <Text
-              key={w}
-              style={{
-                flex: 1,
-                textAlign: 'center',
-                paddingVertical: 6,
-                fontSize: 12,
-                color: i === 0 ? '#e00' : i === 6 ? '#06c' : '#666',
-              }}
-            >
-              {w}
-            </Text>
-          ))}
-        </View>
-
-        {/* 그리드 */}
-        <View style={{ paddingHorizontal: 8 }}>
-          {weeks.map((row, ri) => (
-            <View key={ri} style={{ flexDirection: 'row' }}>
-              {row.map((d, ci) => {
-                if (d === null) return <View key={ci} style={{ flex: 1, height: 48 }} />;
-                const k = dayKey(view.y, view.m, d);
-                const isToday = k === todayKey;
-                const isSel = k === selKey;
+        <View style={[mobileStyles.card, styles.grid]}>
+          <View style={styles.week}>
+            {WEEKDAYS.map((weekday) => <Text key={weekday} style={[mobileStyles.muted, styles.weekday]}>{weekday}</Text>)}
+          </View>
+          {weeks.map((row, rowIndex) => (
+            <View key={rowIndex} style={styles.week}>
+              {row.map((day, columnIndex) => {
+                if (day === null) return <View key={columnIndex} style={styles.day} />;
+                const key = dayKey(view.y, view.m, day);
+                const selected = key === selKey;
+                const ids = [...(days.get(key)?.categories ?? [])];
+                const types = ids.map(categoryName).join(', ');
                 return (
-                  <Pressable
-                    key={ci}
-                    onPress={() => pickDay(d)}
-                    style={{ flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' }}
-                  >
-                    <View
-                      style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 16,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        backgroundColor: isSel ? '#007AFF' : isToday ? '#e6f0ff' : 'transparent',
-                      }}
-                    >
-                      <Text style={{ fontSize: 14, color: isSel ? '#fff' : '#111' }}>{d}</Text>
+                  <Pressable key={columnIndex} onPress={() => pickDay(day)} accessibilityRole="button"
+                    accessibilityLabel={`${view.m + 1}월 ${day}일${key === todayKey ? ', 오늘' : ''}${types ? `, 일정 유형 ${types}` : ''}`}
+                    accessibilityState={{ selected }} style={styles.day}>
+                    <Text style={[mobileStyles.body, styles.dayNumber, key === todayKey && styles.todayNumber, selected && styles.selected]}>{day}</Text>
+                    <View style={styles.dots}>
+                      {ids.slice(0, 3).map((id) => <View key={id} style={[styles.dot, { backgroundColor: categoryColor(id) }]} />)}
+                      {ids.length > 3 && <Text style={styles.more}>+</Text>}
                     </View>
-                    <View
-                      style={{
-                        width: 5,
-                        height: 5,
-                        borderRadius: 3,
-                        marginTop: 2,
-                        backgroundColor: daysWithItems.has(k)
-                          ? isSel
-                            ? '#fff'
-                            : '#007AFF'
-                          : 'transparent',
-                      }}
-                    />
                   </Pressable>
                 );
               })}
             </View>
           ))}
         </View>
-
-        {/* 선택일 일정 목록 */}
-        <View style={{ marginTop: 12, borderTopWidth: 1, borderTopColor: '#eee' }}>
-          <Text style={{ paddingHorizontal: 16, paddingVertical: 10, fontWeight: '700' }}>
-            {selLabel.m}월 {selLabel.d}일 일정
-          </Text>
-          {selectedItems.length === 0 ? (
-            <Text style={{ paddingHorizontal: 16, paddingVertical: 12, color: '#888' }}>
-              일정이 없습니다
-            </Text>
-          ) : (
-            selectedItems.map((s) => (
-              <Pressable
-                key={s.id}
-                onPress={() =>
-                  navigation.navigate(STACK_ROUTES.ScheduleDetail, { scheduleId: s.id })
-                }
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 12,
-                  paddingHorizontal: 16,
-                  paddingVertical: 14,
-                  borderBottomWidth: 1,
-                  borderBottomColor: '#f0f0f0',
-                }}
-              >
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: s.isDone }}
-                  hitSlop={8}
-                  onPress={() => void toggle(s)}
-                >
-                  <Text style={{ fontSize: 20 }}>{s.isDone ? '☑' : '☐'}</Text>
-                </Pressable>
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    flex: 1,
-                    fontSize: 15,
-                    textDecorationLine: s.isDone ? 'line-through' : 'none',
-                    color: s.isDone ? '#999' : '#111',
-                  }}
-                >
-                  {s.title}
-                </Text>
-              </Pressable>
-            ))
+        {categoryIds.size > 0 && (
+          <View style={styles.legend}>
+            {[...categoryIds].map((id) => (
+              <View key={id} style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: categoryColor(id) }]} />
+                <Text style={mobileStyles.muted}>{categoryName(id)}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+        <View style={styles.selectedHeader}>
+          <Text accessibilityRole="header" style={[mobileStyles.label, styles.selectedTitle]}>{selectedLabel}</Text>
+          {monthMatches && <Text style={[mobileStyles.muted, styles.count]}>일정 {selectedItems.length}개</Text>}
+        </View>
+        <View>
+          {selectedItems.map((schedule) => (
+            <ScheduleCard key={schedule.id} schedule={schedule} category={categoriesById.get(schedule.categoryId)}
+              onToggle={() => void toggle(schedule)}
+              onOpen={() => navigation.navigate(STACK_ROUTES.ScheduleDetail, { scheduleId: schedule.id })} />
+          ))}
+          {selectedItems.length === 0 && !loadingMonth && !monthError && (
+            <Text style={[mobileStyles.muted, styles.empty]}>일정이 없습니다</Text>
           )}
         </View>
-
-        {/* 연도·월 피커 */}
-        <Modal
-          visible={pickerOpen}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setPickerOpen(false)}
-        >
-          <Pressable
-            style={{
-              flex: 1,
-              backgroundColor: 'rgba(0,0,0,0.3)',
-              justifyContent: 'center',
-              padding: 32,
-            }}
-            onPress={() => setPickerOpen(false)}
-          >
-            <Pressable style={{ backgroundColor: '#fff', borderRadius: 12, padding: 16 }} onPress={() => {}}>
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: 12,
-                }}
-              >
-                <Pressable
-                  onPress={() => setView((v) => ({ ...v, y: v.y - 1 }))}
-                  hitSlop={10}
-                  style={{ padding: 8 }}
-                >
-                  <Text style={{ fontSize: 18 }}>◀</Text>
-                </Pressable>
-                <Text style={{ fontSize: 18, fontWeight: '700' }}>{view.y}년</Text>
-                <Pressable
-                  onPress={() => setView((v) => ({ ...v, y: v.y + 1 }))}
-                  hitSlop={10}
-                  style={{ padding: 8 }}
-                >
-                  <Text style={{ fontSize: 18 }}>▶</Text>
-                </Pressable>
-              </View>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-                {Array.from({ length: 12 }, (_, i) => i).map((mi) => {
-                  const active = mi === view.m;
-                  return (
-                    <Pressable
-                      key={mi}
-                      onPress={() => {
-                        setView((v) => ({ ...v, m: mi }));
-                        setPickerOpen(false);
-                      }}
-                      style={{ width: '25%', paddingVertical: 10, alignItems: 'center' }}
-                    >
-                      <View
-                        style={{
-                          paddingVertical: 6,
-                          paddingHorizontal: 12,
-                          borderRadius: 8,
-                          backgroundColor: active ? '#007AFF' : '#f0f0f0',
-                        }}
-                      >
-                        <Text style={{ color: active ? '#fff' : '#333' }}>{mi + 1}월</Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <Pressable onPress={goToday} style={{ marginTop: 8, paddingVertical: 10, alignItems: 'center' }}>
-                <Text style={{ color: '#007AFF', fontWeight: '600' }}>오늘로 이동</Text>
-              </Pressable>
-            </Pressable>
-          </Pressable>
-        </Modal>
-      </ScrollView>
-
-      {/* F-17 인라인 인디케이터 — 그리드 영역 오버레이. 헤더 아래에 배치, 컨트롤 조작 방해 안 함(pointerEvents). 화면당 1개(E-17-8). */}
-      {loadingMonth || monthError ? (
-        <View style={styles.overlay} pointerEvents={monthError ? 'box-none' : 'none'}>
-          <BrandLoadingIndicator
-            variant="inline"
-            loading={loadingMonth}
-            endReason={monthError ? 'error' : 'success'}
-            onRetry={() => void load()}
-            testID="calendar-loading"
-          />
-          {monthError ? (
-            <Pressable onPress={() => void load()} accessibilityRole="button" style={{ marginTop: 4 }}>
-              <Text style={{ color: '#007AFF', fontWeight: '600' }}>불러오지 못했어요 · 다시 시도</Text>
-            </Pressable>
-          ) : null}
+        <View style={styles.loading}>
+          <BrandLoadingIndicator variant="inline" loading={loadingMonth} endReason={monthError ? 'error' : 'success'}
+            onRetry={() => void load()} testID="calendar-loading" />
+          {monthError && <Pressable onPress={() => void load()} accessibilityRole="button" style={styles.empty}>
+            <Text style={mobileStyles.label}>불러오지 못했어요 · 다시 시도</Text>
+          </Pressable>}
         </View>
-      ) : null}
-    </View>
+      </ScrollView>
+      <AddScheduleButton onPress={goAddSchedule} />
+      <Modal visible={pickerOpen} transparent animationType="fade" onRequestClose={() => setPickerOpen(false)}>
+        <View style={styles.scrim}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPickerOpen(false)} accessible={false} />
+          <View style={[mobileStyles.card, styles.picker]} accessibilityViewIsModal>
+            <View style={styles.monthHeader}>
+              <IconButton icon="left" label="이전 해" onPress={() => setView((value) => ({ ...value, y: value.y - 1 }))} />
+              <Text style={mobileStyles.label}>{view.y}년</Text>
+              <IconButton icon="right" label="다음 해" onPress={() => setView((value) => ({ ...value, y: value.y + 1 }))} />
+            </View>
+            <View style={styles.pickerMonths}>
+              {Array.from({ length: 12 }, (_, month) => (
+                <Pressable key={month} accessibilityRole="button" accessibilityState={{ selected: month === view.m }}
+                  onPress={() => { setView((value) => ({ ...value, m: month })); setPickerOpen(false); }}
+                  style={[styles.pickerMonth, month === view.m && styles.selected]}>
+                  <Text style={mobileStyles.body}>{month + 1}월</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable onPress={goToday} accessibilityRole="button" style={mobileStyles.action}>
+              <Text style={mobileStyles.actionText}>오늘로 이동</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 56,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    paddingTop: 24,
-  },
+  content: { paddingBottom: 82, gap: 8 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  monthHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  monthLabel: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+  today: { borderRadius: 20, borderWidth: 1, borderColor: colors.peach, paddingVertical: 5, paddingHorizontal: 11 },
+  grid: { padding: 7 },
+  week: { flexDirection: 'row' },
+  weekday: { flex: 1, textAlign: 'center', paddingVertical: 4, fontWeight: '700' },
+  day: { flex: 1, minHeight: 40, justifyContent: 'center', alignItems: 'center' },
+  dayNumber: { minWidth: 32, textAlign: 'center', paddingVertical: 3, paddingHorizontal: 3, borderRadius: 9, overflow: 'hidden' },
+  todayNumber: { backgroundColor: colors.tint, fontWeight: '800' },
+  selected: { backgroundColor: colors.peach, fontWeight: '800' },
+  dots: { flexDirection: 'row', gap: 3, minHeight: 9, alignItems: 'center' },
+  dot: { width: 5, height: 5, borderRadius: 3 },
+  more: { fontSize: 9, lineHeight: 9, color: colors.ink },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12, paddingVertical: 3 },
+  legendItem: { flexDirection: 'row', gap: 5, alignItems: 'center' },
+  legendDot: { width: 10, height: 10, borderRadius: 5 },
+  selectedHeader: { borderTopWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 9 },
+  selectedTitle: { flex: 1, fontSize: 18 },
+  count: { backgroundColor: colors.tint, borderRadius: 12, overflow: 'hidden', paddingHorizontal: 9, paddingVertical: 4 },
+  empty: { padding: 12 },
+  loading: { alignItems: 'center' },
+  scrim: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(45,28,19,0.35)' },
+  picker: { padding: 14, gap: 10 },
+  pickerMonths: { flexDirection: 'row', flexWrap: 'wrap' },
+  pickerMonth: { width: '25%', alignItems: 'center', paddingVertical: 12, borderRadius: 10 },
 });
