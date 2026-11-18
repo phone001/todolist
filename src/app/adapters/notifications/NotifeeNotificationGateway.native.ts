@@ -9,8 +9,11 @@ import notifee, {
   TriggerType,
   AuthorizationStatus,
 } from '@notifee/react-native';
+import { PermissionsAndroid, Platform } from 'react-native';
 import type { NotificationGateway, NotificationRequest, PermissionStatus } from '../../../core/ports/gateways.ts';
 import { normalizePermission } from '../errors.ts';
+
+const androidNotificationPrompt = Platform.OS === 'android' && Number(Platform.Version) >= 33;
 
 const CHANNEL_ID = 'schedule-reminders';
 
@@ -28,7 +31,20 @@ export class NotifeeNotificationGateway implements NotificationGateway {
     this.channelReady = true;
   }
 
+  canRequestPermission(status: PermissionStatus): boolean {
+    if (Platform.OS === 'android') return androidNotificationPrompt && status !== 'granted';
+    return status === 'undetermined';
+  }
+
   async requestPermission(): Promise<PermissionStatus> {
+    if (androidNotificationPrompt) {
+      const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+      const granted = result === PermissionsAndroid.RESULTS.GRANTED;
+      this.permission = granted ? 'granted' : 'denied';
+      // A retryable denial doesn't require a trip to the device settings.
+      return result === PermissionsAndroid.RESULTS.DENIED ? 'undetermined' : this.permission;
+    }
+    if (Platform.OS === 'android') return this.refreshPermission();
     const settings = await notifee.requestPermission();
     return this.updatePermission(settings.authorizationStatus);
   }

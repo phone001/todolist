@@ -9,6 +9,7 @@ function setup(osStatus: PermissionStatus = 'undetermined') {
     getPermission: () => state.cached,
     refreshPermission: async () => { state.cached = state.osStatus; return state.cached; },
     requestPermission: async () => { state.requests++; state.osStatus = state.cached = 'granted'; return state.cached; },
+    canRequestPermission: (status) => status === 'undetermined',
   }, async () => { state.local++; }, async () => { state.remote++; });
   return { service, state };
 }
@@ -42,6 +43,7 @@ test('로컬 예약이 동기적으로 실패해도 권한 허용과 원격 등�
     getPermission: () => cached,
     refreshPermission: async () => cached,
     requestPermission: async () => { cached = 'granted'; return cached; },
+    canRequestPermission: (status) => status === 'undetermined',
   }, () => { throw new Error('scheduler failed'); }, async () => { registered = true; });
   assert.equal(await service.request(), 'granted');
   assert.equal(registered, true);
@@ -53,6 +55,7 @@ test('FCM 등록이 끝나지 않아도 권한 요청과 설정 복귀 조회는
     getPermission: () => cached,
     refreshPermission: async () => cached,
     requestPermission: async () => { cached = 'granted'; return cached; },
+    canRequestPermission: (status) => status === 'undetermined',
   }, async () => {}, () => new Promise(() => {}));
   const withoutWaitingForRemote = async (operation: Promise<PermissionStatus>) => {
     const result = await Promise.race([
@@ -67,6 +70,36 @@ test('FCM 등록이 끝나지 않아도 권한 요청과 설정 복귀 조회는
     getPermission: () => cached,
     refreshPermission: async () => { cached = 'granted'; return cached; },
     requestPermission: async () => { throw new Error('재요청 불필요'); },
+    canRequestPermission: (status) => status === 'undetermined',
   }, async () => {}, () => new Promise(() => {}));
   await withoutWaitingForRemote(alreadyGranted.refresh());
+});
+
+test('연속 조작은 네이티브 요청을 공유하고 완료 후 허용 상태로 재요청을 생략한다', async () => {
+  const { service, state } = setup();
+  const first = service.request();
+  const second = service.request();
+  assert.equal(first, second);
+  assert.deepEqual(await Promise.all([first, second]), ['granted', 'granted']);
+  assert.equal(await service.request(), 'granted');
+  assert.deepEqual([state.requests, state.local, state.remote], [1, 1, 1]);
+});
+
+test('Android 런타임 권한은 거부 상태에서도 OS에 요청하고 실패 후 다시 요청할 수 있다', async () => {
+  let requests = 0;
+  const service = new NotificationPermissionService({
+    getPermission: () => 'denied',
+    refreshPermission: async () => 'denied',
+    canRequestPermission: (status) => status !== 'granted',
+    requestPermission: async () => {
+      requests++;
+      if (requests === 1) throw new Error('요청 실패');
+      return requests === 2 ? 'undetermined' : 'denied';
+    },
+  }, async () => {}, async () => {});
+
+  await assert.rejects(service.request(), /요청 실패/);
+  assert.equal(await service.request(), 'undetermined');
+  assert.equal(await service.request(), 'denied');
+  assert.equal(requests, 3);
 });

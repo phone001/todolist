@@ -86,6 +86,7 @@ export const SCREEN_BINDINGS: readonly ScreenBinding[] = [
     screen: 'ScheduleDetailScreen',
     reads: [
       { service: 'schedules', method: 'getById' },
+      { service: 'schedules', method: 'getReminderOffsets' },
       { service: 'categories', method: 'list' },
     ],
     writes: [
@@ -120,16 +121,12 @@ export const SCREEN_BINDINGS: readonly ScreenBinding[] = [
     screen: 'SettingsScreen',
     reads: [
       { service: 'settings', method: 'get' },
-      { service: 'settings', method: 'getAll' },
       { service: 'categories', method: 'list' },
     ],
     writes: [
       { service: 'settings', method: 'set' },
-      { service: 'auth', method: 'link' },
-      { service: 'auth', method: 'unlink' },
-      { service: 'calendarSync', method: 'pull' },
     ],
-    invalidates: ['settings', 'account'],
+    invalidates: ['settings'],
   },
   {
     screen: 'CategoryManagerScreen',
@@ -139,12 +136,6 @@ export const SCREEN_BINDINGS: readonly ScreenBinding[] = [
       { service: 'categories', method: 'remove' },
     ],
     invalidates: ['categories', 'list', 'dashboard'],
-  },
-  {
-    screen: 'PermissionsScreen',
-    reads: [],
-    writes: [{ service: 'settings', method: 'set' }],
-    invalidates: ['settings'],
   },
 ] as const;
 

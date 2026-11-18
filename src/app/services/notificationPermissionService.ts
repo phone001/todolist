@@ -5,9 +5,11 @@ export interface NotificationPermissionGateway {
   getPermission(): PermissionStatus;
   refreshPermission(): Promise<PermissionStatus>;
   requestPermission(): Promise<PermissionStatus>;
+  canRequestPermission(status: PermissionStatus): boolean;
 }
 
 export class NotificationPermissionService {
+  private pendingRequest: Promise<PermissionStatus> | null = null;
   private readonly gateway: NotificationPermissionGateway;
   private readonly syncReminders: () => Promise<unknown>;
   private readonly registerRemotePush: () => Promise<unknown>;
@@ -34,10 +36,16 @@ export class NotificationPermissionService {
     return status;
   }
 
-  async request(): Promise<PermissionStatus> {
+  request(): Promise<PermissionStatus> {
+    this.pendingRequest ??= this.requestFromSystem().finally(() => {
+      this.pendingRequest = null;
+    });
+    return this.pendingRequest;
+  }
+
+  private async requestFromSystem(): Promise<PermissionStatus> {
     let status = await this.refresh();
-    // 이미 거부한 사용자에게 OS 팝업을 반복 요청하지 않는다.
-    if (status === 'undetermined') {
+    if (this.gateway.canRequestPermission(status)) {
       status = await this.gateway.requestPermission();
       if (status === 'granted') void this.synchronize();
     }
