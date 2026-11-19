@@ -17,7 +17,7 @@ import type { BootstrapSteps, PostRenderSteps } from './bootstrapSequence.ts';
 import { OpSqliteDb } from '../adapters/sqlite/OpSqliteDb.native.ts';
 import { createSqliteRepositories } from '../adapters/sqlite/SqliteRepositories.native.ts';
 import { MIGRATIONS } from '../adapters/sqlite/migrations.ts';
-import { NotifeeNotificationGateway } from '../adapters/notifications/NotifeeNotificationGateway.native.ts';
+import { ANDROID_NOTIFICATION_ICON, NotifeeNotificationGateway } from '../adapters/notifications/NotifeeNotificationGateway.native.ts';
 import { RNCalendarEventsGateway } from '../adapters/calendar/RNCalendarEventsGateway.native.ts';
 import { AppAuthGateway, type AppAuthGatewayConfig } from '../adapters/auth/AppAuthGateway.native.ts';
 import { KeychainTokenStore, loadOrCreateDbKey } from '../adapters/secure/KeychainTokenStore.native.ts';
@@ -186,7 +186,7 @@ export function wireRemotePushListeners(): void {
       await notifee.displayNotification({
         title: decision.title,
         body: decision.body,
-        android: { channelId: REMOTE_PUSH_CHANNEL_ID },
+        android: { channelId: REMOTE_PUSH_CHANNEL_ID, smallIcon: ANDROID_NOTIFICATION_ICON },
         ios: { sound: 'default' },
       });
     });

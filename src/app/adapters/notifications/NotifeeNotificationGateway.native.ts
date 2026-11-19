@@ -16,6 +16,7 @@ import { normalizePermission } from '../errors.ts';
 const androidNotificationPrompt = Platform.OS === 'android' && Number(Platform.Version) >= 33;
 
 const CHANNEL_ID = 'schedule-reminders';
+export const ANDROID_NOTIFICATION_ICON = 'ic_notification';
 
 export class NotifeeNotificationGateway implements NotificationGateway {
   private permission: PermissionStatus = 'undetermined';
@@ -82,7 +83,7 @@ export class NotifeeNotificationGateway implements NotificationGateway {
         title: request.title,
         body: request.body,
         data: { scheduleId: String(request.data.scheduleId) }, // payload 는 정수 ID 만(13.3)
-        android: { channelId: CHANNEL_ID, pressAction: { id: 'default' } },
+        android: { channelId: CHANNEL_ID, smallIcon: ANDROID_NOTIFICATION_ICON, pressAction: { id: 'default' } },
         ios: { sound: 'default' },
       },
       trigger,
