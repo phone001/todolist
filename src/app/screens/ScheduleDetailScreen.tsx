@@ -1,10 +1,10 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useServices } from '../bootstrap/AppContext.tsx';
-import { colors, Icon, IconButton, mobileStyles, type IconName } from '../components/mobileDesign.tsx';
+import { BrandMark, colors, Icon, IconButton, mobileStyles, type IconName } from '../components/mobileDesign.tsx';
 import { useShellStore } from '../state/stores.native.ts';
 import { CATEGORY_COLOR_FALLBACK } from '../../core/domain/categoryColor.ts';
 import { REMINDER_OFFSET_PRESETS } from '../../core/domain/reminders.ts';
@@ -176,8 +176,7 @@ export function ScheduleDetailScreen({ route, navigation }: Props) {
               <Text accessibilityRole="header" style={mobileStyles.title}>{item.title}</Text>
               <Text style={mobileStyles.muted}>{startNotice}</Text>
             </View>
-            <Image accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-              source={require('../../assets/icons/logo.png')} resizeMode="contain" style={styles.brand} />
+            <BrandMark size={70} />
           </View>
         </View>
 
@@ -285,7 +284,6 @@ const styles = StyleSheet.create({
   highText: { color: colors.danger },
   heroTitle: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   titleText: { flex: 1, gap: 4 },
-  brand: { width: 76, height: 70, borderRadius: 10 },
   card: { paddingHorizontal: 12, overflow: 'hidden' },
   detailRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, minHeight: 43, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth },
   rowLabel: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 8 },

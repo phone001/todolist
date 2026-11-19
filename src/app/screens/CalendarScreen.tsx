@@ -22,7 +22,7 @@ import type { Category, Schedule } from '../../core/domain/types.ts';
 import { combineDateWithTimeOfDay } from '../../core/domain/time.ts';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLOR_FALLBACK } from '../../core/domain/categoryColor.ts';
-import { AddScheduleButton, BrandHeader, BrandMark, colors, IconButton, mobileStyles, ScheduleCard } from '../components/mobileDesign.tsx';
+import { AddScheduleButton, BrandHeader, colors, IconButton, mobileStyles, ScheduleCard } from '../components/mobileDesign.tsx';
 import { BrandLoadingIndicator } from '../components/BrandLoadingIndicator.tsx';
 
 type CalendarNavProp = NativeStackNavigationProp<RootStackParamList>;
@@ -207,10 +207,6 @@ export function CalendarScreen() {
         <BrandHeader>
           <IconButton icon="search" label="일정 검색" onPress={() => navigation.navigate(STACK_ROUTES.Search)} />
         </BrandHeader>
-        <View style={styles.titleRow}>
-          <BrandMark size={46} />
-          <Text accessibilityRole="header" style={mobileStyles.title}>캘린더</Text>
-        </View>
         <View style={styles.monthHeader}>
           <IconButton icon="left" label="이전 달" onPress={() => shiftMonth(-1)} />
           <Pressable onPress={() => setPickerOpen(true)} accessibilityRole="button" accessibilityLabel={`${view.y}년 ${view.m + 1}월, 연도 및 월 선택`}
@@ -312,7 +308,6 @@ export function CalendarScreen() {
 
 const styles = StyleSheet.create({
   content: { paddingBottom: 82, gap: 8 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   monthHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
   monthLabel: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   today: { borderRadius: 20, borderWidth: 1, borderColor: colors.peach, paddingVertical: 5, paddingHorizontal: 11 },

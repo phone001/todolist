@@ -49,13 +49,14 @@ export function Icon({ name, size = 22, color = colors.ink }: { name: IconName; 
 
 export function BrandMark({ size = 34 }: { size?: number }) {
   return (
-    <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: colors.tint }}
-    >
-      <Image source={require('../../assets/icons/logo.png')}
-        style={{ position: 'absolute', width: size * 1.32, height: size * 1.32, left: size * -0.16, top: size * -0.04 }}
-      />
-    </View>
+    <Image
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+      source={require('../../assets/icons/image1.png')}
+      resizeMode="contain"
+      style={{ width: size, height: size }}
+    />
   );
 }
 
