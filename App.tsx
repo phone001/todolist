@@ -31,6 +31,7 @@ import {
   createPostRenderSteps,
   getRemotePushService,
   getNotificationPermissionService,
+  getNotificationHistoryService,
   wireRemotePushListeners,
   type NativeConfig,
 } from './src/app/bootstrap/composeNative.native.ts';
@@ -105,8 +106,11 @@ export default function App() {
 
   useEffect(() => {
     if (!result?.ok) return;
+    const history = getNotificationHistoryService();
+    void history.refresh();
     const sub = AppState.addEventListener('change', (st) => {
       if (st !== 'active') return;
+      void history.refresh();
       // F-19: 포그라운드 복귀 시 워치 스냅샷 갱신(§17.2).
       scheduleWatchPush(result.services);
       void (async () => {
@@ -155,7 +159,7 @@ export default function App() {
   if (!result.ok) return <SafeModeScreen migration={result.migration} />;
 
   return (
-    <ServicesProvider services={{ ...result.services, remotePush: getRemotePushService(), notificationPermission: getNotificationPermissionService() }}>
+    <ServicesProvider services={{ ...result.services, remotePush: getRemotePushService(), notificationPermission: getNotificationPermissionService(), notificationHistory: getNotificationHistoryService() }}>
       <RootNavigator />
     </ServicesProvider>
   );

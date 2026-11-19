@@ -11,6 +11,8 @@ import notifee, {
 } from '@notifee/react-native';
 import { PermissionsAndroid, Platform } from 'react-native';
 import type { NotificationGateway, NotificationRequest, PermissionStatus } from '../../../core/ports/gateways.ts';
+import type { DisplayedNotificationSource, NotificationHistoryEntry } from '../../services/notificationHistoryService.ts';
+import { parseDisplayedNotification } from './displayedNotification.ts';
 import { normalizePermission } from '../errors.ts';
 
 const androidNotificationPrompt = Platform.OS === 'android' && Number(Platform.Version) >= 33;
@@ -18,7 +20,7 @@ const androidNotificationPrompt = Platform.OS === 'android' && Number(Platform.V
 const CHANNEL_ID = 'schedule-reminders';
 export const ANDROID_NOTIFICATION_ICON = 'ic_notification';
 
-export class NotifeeNotificationGateway implements NotificationGateway {
+export class NotifeeNotificationGateway implements NotificationGateway, DisplayedNotificationSource {
   private permission: PermissionStatus = 'undetermined';
   private channelReady = false;
 
@@ -68,6 +70,11 @@ export class NotifeeNotificationGateway implements NotificationGateway {
 
   getPermission(): PermissionStatus {
     return this.permission;
+  }
+
+  async listDisplayed(): Promise<NotificationHistoryEntry[]> {
+    const displayed = await notifee.getDisplayedNotifications();
+    return displayed.map(parseDisplayedNotification).filter((entry) => entry !== null);
   }
 
   async schedule(request: NotificationRequest): Promise<string> {

@@ -17,6 +17,8 @@ import type { BootstrapSteps, PostRenderSteps } from './bootstrapSequence.ts';
 import { OpSqliteDb } from '../adapters/sqlite/OpSqliteDb.native.ts';
 import { createSqliteRepositories } from '../adapters/sqlite/SqliteRepositories.native.ts';
 import { MIGRATIONS } from '../adapters/sqlite/migrations.ts';
+import { SqliteNotificationHistoryRepository } from '../adapters/sqlite/SqliteNotificationHistoryRepository.native.ts';
+import { NotificationHistoryService } from '../services/notificationHistoryService.ts';
 import { ANDROID_NOTIFICATION_ICON, NotifeeNotificationGateway } from '../adapters/notifications/NotifeeNotificationGateway.native.ts';
 import { RNCalendarEventsGateway } from '../adapters/calendar/RNCalendarEventsGateway.native.ts';
 import { AppAuthGateway, type AppAuthGatewayConfig } from '../adapters/auth/AppAuthGateway.native.ts';
@@ -49,6 +51,7 @@ export const REMOTE_PUSH_CHANNEL_ID = 'remote-push';
  */
 let remotePushBinding: { gateway: RemotePushGateway; service: RemotePushService } | null = null;
 let remotePushChannelReady = false;
+let notificationHistoryBinding: NotificationHistoryService | null = null;
 let notificationPermissionBinding: NotificationPermissionService | null = null;
 
 export function createBootstrapSteps(cfg: NativeConfig): BootstrapSteps {
@@ -103,6 +106,11 @@ export function createBootstrapSteps(cfg: NativeConfig): BootstrapSteps {
 
     assemble(ports: CorePorts): CoreServices {
       const services = assembleServices(ports);
+      notificationHistoryBinding = new NotificationHistoryService(
+        ports.notifications as NotifeeNotificationGateway,
+        new SqliteNotificationHistoryRepository((ports.uow as OpSqliteDb).db),
+        ports.clock,
+      );
       notificationPermissionBinding = new NotificationPermissionService(
         ports.notifications as NotifeeNotificationGateway,
         () => services.scheduler.sync(),
@@ -159,6 +167,11 @@ export function getNotificationPermissionService(): NotificationPermissionServic
   return notificationPermissionBinding;
 }
 
+export function getNotificationHistoryService(): NotificationHistoryService {
+  if (!notificationHistoryBinding) throw new Error('Notification history service is not assembled');
+  return notificationHistoryBinding;
+}
+
 async function ensureRemotePushChannel(): Promise<void> {
   if (remotePushChannelReady) return;
   await notifee.createChannel({ id: REMOTE_PUSH_CHANNEL_ID, name: '원격 알림', importance: AndroidImportance.HIGH });
@@ -189,6 +202,7 @@ export function wireRemotePushListeners(): void {
         android: { channelId: REMOTE_PUSH_CHANNEL_ID, smallIcon: ANDROID_NOTIFICATION_ICON },
         ios: { sound: 'default' },
       });
+      void getNotificationHistoryService().refresh();
     });
   });
 }

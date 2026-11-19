@@ -9,6 +9,7 @@ import { useServices } from '../bootstrap/AppContext.tsx';
 import { DashboardScreen } from '../screens/DashboardScreen.tsx';
 import { CalendarScreen } from '../screens/CalendarScreen.tsx';
 import { StatisticsScreen } from '../screens/StatisticsScreen.tsx';
+import { NotificationHistoryScreen } from '../screens/NotificationHistoryScreen.tsx';
 import { SearchScreen } from '../screens/SearchScreen.tsx';
 import { SettingsScreen } from '../screens/SettingsScreen.tsx';
 import { ScheduleDetailScreen } from '../screens/ScheduleDetailScreen.tsx';
@@ -73,6 +74,7 @@ export function RootNavigator() {
 
   useEffect(() => {
     const unsub = notifee.onForegroundEvent(({ type, detail }) => {
+      if (type === EventType.DELIVERED) void services.notificationHistory.refresh();
       if (type === EventType.PRESS) {
         const target = notificationTarget(detail.notification?.data);
         if (target?.stack === 'ScheduleDetail') void goToScheduleIfExists(target.params.scheduleId);
@@ -103,6 +105,7 @@ export function RootNavigator() {
         <Stack.Screen name={STACK_ROUTES.ScheduleEditor} component={ScheduleEditorScreen} options={{ headerShown: false }} />
         {/* v1.12: 전역 검색(F-11) — Tab → Stack 이전(D-20(a), P-54). 내부 로직 무변경. */}
         <Stack.Screen name={STACK_ROUTES.Search} component={SearchScreen} options={{ title: '검색' }} />
+        <Stack.Screen name={STACK_ROUTES.NotificationHistory} component={NotificationHistoryScreen} options={{ title: '최근 알림' }} />
         <Stack.Screen name={STACK_ROUTES.CategoryManager} component={CategoryManagerScreen} options={{ title: '유형 관리' }} />
       </Stack.Navigator>
     </NavigationContainer>

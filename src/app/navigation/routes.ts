@@ -24,6 +24,7 @@ export const STACK_ROUTES = {
   ScheduleDetail: 'ScheduleDetail',
   ScheduleEditor: 'ScheduleEditor',
   Search: 'Search',
+  NotificationHistory: 'NotificationHistory',
   CategoryManager: 'CategoryManager',
 } as const;
 
@@ -47,6 +48,7 @@ export interface RootStackParamList {
    */
   Search: { initialQuery?: string } | undefined;
   CategoryManager: undefined;
+  NotificationHistory: undefined;
 }
 
 export interface SavedScheduleResult {

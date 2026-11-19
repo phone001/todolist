@@ -167,10 +167,23 @@ const ADD_RECURRENCE_REMINDER_OFFSETS_UP = `
 ALTER TABLE schedule ADD COLUMN recurrence_reminder_offsets TEXT;
 `.trim();
 
+const ADD_NOTIFICATION_HISTORY_UP = `
+CREATE TABLE notification_history (
+  notification_id TEXT NOT NULL CHECK (length(notification_id) > 0),
+  occurred_at INTEGER NOT NULL CHECK (occurred_at >= 0),
+  title TEXT NOT NULL,
+  body TEXT,
+  PRIMARY KEY (notification_id, occurred_at)
+);
+CREATE INDEX idx_notification_history_occurred_at
+  ON notification_history (occurred_at DESC, notification_id ASC);
+`.trim();
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: '001_init', up: INIT_UP },
   { version: 2, name: '002_seed_default_categories', up: SEED_DEFAULT_CATEGORIES_UP },
   { version: 3, name: '003_recurrence_reminder_offsets', up: ADD_RECURRENCE_REMINDER_OFFSETS_UP },
+  { version: 4, name: '004_notification_history', up: ADD_NOTIFICATION_HISTORY_UP },
 ] as const;
 
 /** 최신 스키마 버전 (부트스트랩이 user_version 과 비교). */

@@ -32,7 +32,6 @@ import {
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { openNotificationSettings } from '../adapters/notifications/openNotificationSettings.native.ts';
 import { useServices } from '../bootstrap/AppContext.tsx';
 import { useShellStore } from '../state/stores.native.ts';
 import { SETTING_KEYS } from '../state/bindings.ts';
@@ -331,7 +330,7 @@ export function DashboardScreen() {
   }, [navigation, clearStale, load]);
 
   // D-12: 형제 탭으로 전환(대시보드 탭 blur) 시 기준 날짜·검색 상태를 리셋한다.
-  // ScheduleDetail / ScheduleEditor 로의 Stack push 는 부모 스택의 포커스 라우트로 구분해 제외한다(logic §16.3.7).
+  // 탭 전환과 스택 화면 진입은 부모 스택의 포커스 라우트로 구분한다.
   useEffect(() => {
     const unsub = navigation.addListener('blur', () => {
       const parentState = navigation.getParent()?.getState();
@@ -341,7 +340,8 @@ export function DashboardScreen() {
           : undefined;
       if (
         focusedStackRoute === STACK_ROUTES.ScheduleDetail ||
-        focusedStackRoute === STACK_ROUTES.ScheduleEditor
+        focusedStackRoute === STACK_ROUTES.ScheduleEditor ||
+        focusedStackRoute === STACK_ROUTES.NotificationHistory
       ) {
         return;
       }
@@ -452,8 +452,8 @@ export function DashboardScreen() {
             <BrandHeader>
               <IconButton icon="search" label={searchExpanded ? '일정 검색 닫기' : '일정 검색 열기'}
                 expanded={searchExpanded} onPress={toggleSearch} />
-              <IconButton icon="bell" label="알림 권한 설정"
-                onPress={openNotificationSettings} />
+              <IconButton icon="bell" label="최근 알림"
+                onPress={() => navigation.navigate(STACK_ROUTES.NotificationHistory)} />
             </BrandHeader>
             <View>
               <Text style={mobileStyles.body}>{week.find((day) => day.date === referenceDate)?.label}</Text>
