@@ -10,8 +10,8 @@
  *   되돌리지 않는다(E-27-2/E-27-6).
  * 환경 제약: react / react-native 의존 → 파이프라인 미실행(정적 리뷰).
  */
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BrandHeader, BrandMark, colors, Icon, mobileStyles, type IconName } from '../components/mobileDesign.tsx';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -19,6 +19,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { openNotificationSettings } from '../adapters/notifications/openNotificationSettings.native.ts';
 import { useServices } from '../bootstrap/AppContext.tsx';
 import { SETTING_KEYS } from '../state/bindings.ts';
+import { defaultScheduleCategoryOptions } from '../services/defaultScheduleCategory.ts';
 import { STACK_ROUTES, type RootStackParamList } from '../navigation/routes.ts';
 import type { Category, Priority } from '../../core/domain/types.ts';
 
@@ -124,6 +125,9 @@ export function SettingsScreen() {
   const [showTitle, setShowTitle] = useState(true);
   const [defaultPriority, setDefaultPriority] = useState<Priority>('NORMAL');
   const [defaultCategoryId, setDefaultCategoryId] = useState<number | null>(null);
+  const [defaultCategoryReady, setDefaultCategoryReady] = useState(false);
+  const [savingDefaultCategory, setSavingDefaultCategory] = useState(false);
+  const defaultCategoryWrite = useRef(false);
   // F-25(v1.9, D-28(a)): 대시보드와 공유하는 완료된 일정 숨기기 토글. 기본 false.
   const [hideCompleted, setHideCompleted] = useState(false);
   const [cats, setCats] = useState<Category[]>([]);
@@ -137,43 +141,53 @@ export function SettingsScreen() {
     }
   };
 
-  const load = useCallback(async () => {
-    const [nEnabled, nTitle, dPrio, dCat, hideDone, categoryList] = await Promise.all([
-      settings.get(SETTING_KEYS.notifEnabled),
-      settings.get(SETTING_KEYS.notifShowTitle),
-      settings.get(SETTING_KEYS.scheduleDefaultPriority),
-      settings.get(SETTING_KEYS.scheduleDefaultCategoryId),
-      settings.get(SETTING_KEYS.hideCompletedSchedules),
-      categories.list(),
-    ]);
-    setNotifEnabled(parse<boolean>(nEnabled, true));
-    setShowTitle(parse<boolean>(nTitle, true));
-    setDefaultPriority(parse<Priority>(dPrio, 'NORMAL'));
-    setDefaultCategoryId(parse<number | null>(dCat, null));
-    setHideCompleted(parse<boolean>(hideDone, false));
-    setCats(categoryList);
-  }, [settings, categories]);
-
   useFocusEffect(
     useCallback(() => {
-      void load();
-    }, [load]),
+      let active = true;
+      const writeWasPending = defaultCategoryWrite.current;
+      setDefaultCategoryReady(false);
+      void Promise.all([
+        settings.get(SETTING_KEYS.notifEnabled),
+        settings.get(SETTING_KEYS.notifShowTitle),
+        settings.get(SETTING_KEYS.scheduleDefaultPriority),
+        settings.get(SETTING_KEYS.scheduleDefaultCategoryId),
+        settings.get(SETTING_KEYS.hideCompletedSchedules),
+        categories.list(),
+      ]).then(([nEnabled, nTitle, dPrio, dCat, hideDone, categoryList]) => {
+        if (!active) return;
+        setNotifEnabled(parse<boolean>(nEnabled, true));
+        setShowTitle(parse<boolean>(nTitle, true));
+        setDefaultPriority(parse<Priority>(dPrio, 'NORMAL'));
+        if (!writeWasPending) setDefaultCategoryId(parse<number | null>(dCat, null));
+        setHideCompleted(parse<boolean>(hideDone, false));
+        setCats(categoryList);
+        setDefaultCategoryReady(true);
+      }).catch(() => {
+        if (active) Alert.alert('설정 불러오기 실패', '다시 설정 화면을 열어주세요.');
+      });
+      return () => { active = false; };
+    }, [settings, categories]),
   );
 
   const save = (key: string, value: unknown) => settings.set(key, JSON.stringify(value));
 
-  // 삭제된 유형이 기본 유형으로 지정돼 있으면 "기타(기본)"로 되돌린다 (포커스 복귀 시 정합성).
-  useEffect(() => {
-    if (defaultCategoryId !== null && cats.length > 0 && !cats.some((c) => c.id === defaultCategoryId)) {
-      setDefaultCategoryId(null);
-      void save(SETTING_KEYS.scheduleDefaultCategoryId, null);
-    }
-  }, [cats, defaultCategoryId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const defaultOptions = defaultCategoryReady ? defaultScheduleCategoryOptions(cats, defaultCategoryId) : [];
+  const selectedDefaultId = defaultOptions[0]?.id;
 
-  const defaultOptions = [{ id: null, name: '기타(기본)' }, ...cats.filter((category) => !category.isSystem)];
-  const selectedDefaultId = cats.some((category) => category.isSystem && category.id === defaultCategoryId)
-    ? null
-    : defaultCategoryId;
+  const chooseDefaultCategory = async (id: number | null) => {
+    if (defaultCategoryWrite.current || selectedDefaultId === id) return;
+    defaultCategoryWrite.current = true;
+    setSavingDefaultCategory(true);
+    try {
+      await save(SETTING_KEYS.scheduleDefaultCategoryId, id);
+      setDefaultCategoryId(id);
+    } catch {
+      Alert.alert('기본 유형 저장 실패', '잠시 후 다시 시도해주세요.');
+    } finally {
+      defaultCategoryWrite.current = false;
+      setSavingDefaultCategory(false);
+    }
+  };
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={mobileStyles.screen}>
@@ -251,19 +265,22 @@ export function SettingsScreen() {
                 <Pressable
                   key={String(c.id)}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={async () => {
-                    setDefaultCategoryId(c.id);
-                    await save(SETTING_KEYS.scheduleDefaultCategoryId, c.id);
-                  }}
+                  accessibilityLabel={active ? `${c.name}, 기본` : c.name}
+                  accessibilityState={{ selected: active, disabled: savingDefaultCategory }}
+                  disabled={savingDefaultCategory}
+                  onPress={() => void chooseDefaultCategory(c.id)}
                   style={{
                     paddingVertical: 6,
                     paddingHorizontal: 12,
                     borderRadius: 16,
                     backgroundColor: active ? colors.peach : colors.field,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
                   }}
                 >
                   <Text style={{ color: colors.ink }}>{c.name}</Text>
+                  {active && <Text style={mobileStyles.muted}>기본</Text>}
                 </Pressable>
               );
             })}

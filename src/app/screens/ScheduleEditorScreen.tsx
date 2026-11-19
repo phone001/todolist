@@ -42,6 +42,7 @@ import { colors, Icon, IconButton, mobileStyles, type IconName } from '../compon
 import { useServices } from '../bootstrap/AppContext.tsx';
 import { useShellStore } from '../state/stores.native.ts';
 import { SETTING_KEYS } from '../state/bindings.ts';
+import { resolveDefaultScheduleCategory } from '../services/defaultScheduleCategory.ts';
 import { ValidationError, AppError } from '../../core/domain/errors.ts';
 import type { Category, Priority, RecurrenceRule } from '../../core/domain/types.ts';
 import type { RootStackParamList, SavedScheduleResult } from '../navigation/routes.ts';
@@ -245,7 +246,7 @@ export function ScheduleEditorScreen({ route, navigation }: Props) {
       if (editingId === undefined) {
         setPriority(parseJson<Priority>(prioRaw, 'NORMAL'));
         const defCat = parseJson<number | null>(catRaw, null);
-        if (defCat != null && list.some((c) => c.id === defCat)) setCategoryId(defCat);
+        setCategoryId(resolveDefaultScheduleCategory(list, defCat)?.id);
       }
     })();
   }, [categories, settings, editingId]);
