@@ -173,7 +173,7 @@ export function ScheduleDetailScreen({ route, navigation }: Props) {
           </View>
           <View style={styles.heroTitle}>
             <View style={styles.titleText}>
-              <Text accessibilityRole="header" style={mobileStyles.title}>{item.title}</Text>
+              <Text accessibilityRole="header" style={[mobileStyles.title, item.isDone && mobileStyles.completedTitle]}>{item.title}</Text>
               <Text style={mobileStyles.muted}>{startNotice}</Text>
             </View>
             <BrandMark size={70} />

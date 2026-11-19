@@ -112,7 +112,7 @@ export function ScheduleCard({ schedule, category, onToggle, onOpen }: {
       <Pressable accessibilityRole="button" accessibilityLabel={`${schedule.title}, ${time}, ${name}, 우선순위 ${priority}`}
         onPress={onOpen} style={styles.scheduleBody}>
         <View style={styles.scheduleTitle}>
-          <Text style={mobileStyles.label}>{schedule.title}</Text>
+          <Text style={[mobileStyles.label, schedule.isDone && mobileStyles.completedTitle]}>{schedule.title}</Text>
           <View style={styles.time}><Icon name="clock" size={13} color={colors.muted} /><Text style={mobileStyles.muted}>{time}</Text></View>
         </View>
         <View style={styles.badges}>
@@ -137,6 +137,7 @@ export const mobileStyles = StyleSheet.create({
   label: { color: colors.ink, fontWeight: '700', fontSize: 15 },
   body: { color: colors.ink, fontSize: 15 },
   muted: { color: colors.muted, fontSize: 13 },
+  completedTitle: { color: '#757575', textDecorationLine: 'line-through' },
   action: { minHeight: 48, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, backgroundColor: colors.peach, justifyContent: 'center', alignItems: 'center' },
   actionText: { color: colors.ink, textAlign: 'center', fontSize: 17, fontWeight: '800' },
   input: { minHeight: 44, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.field, color: colors.ink },

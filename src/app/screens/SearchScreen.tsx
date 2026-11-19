@@ -10,6 +10,7 @@ import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-na
 import { useFocusEffect } from '@react-navigation/native';
 import { useServices } from '../bootstrap/AppContext.tsx';
 import { useShellStore } from '../state/stores.native.ts';
+import { mobileStyles } from '../components/mobileDesign.tsx';
 import { BrandLoadingIndicator } from '../components/BrandLoadingIndicator.tsx';
 
 export function SearchScreen() {
@@ -80,7 +81,7 @@ export function SearchScreen() {
           style={{ flex: 1 }}
           data={result.items}
           keyExtractor={(item) => String(item.id)}
-          renderItem={({ item }) => <Text style={{ padding: 12 }}>{item.title}</Text>}
+          renderItem={({ item }) => <Text style={[styles.resultTitle, item.isDone && mobileStyles.completedTitle]}>{item.title}</Text>}
           ListEmptyComponent={
             searching || searchError || text.trim().length === 0 ? null : (
               <Text style={{ padding: 24 }}>결과가 없습니다</Text>
@@ -119,6 +120,7 @@ export function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
+  resultTitle: { padding: 12 },
   overlay: {
     position: 'absolute',
     left: 0,
