@@ -336,11 +336,19 @@ export class InMemoryCategoryRepository implements CategoryRepository {
   }
 
   async rename(id: number, name: string, now: number): Promise<Category> {
+    return this.updateCategory(id, { name }, now);
+  }
+
+  async updateColor(id: number, color: string, now: number): Promise<Category> {
+    return this.updateCategory(id, { color }, now);
+  }
+
+  private updateCategory(id: number, changes: Partial<Pick<Category, 'name' | 'color'>>, now: number): Category {
     const index = this.db.categories.findIndex((c) => c.id === id);
     if (index === -1) {
       throw new AppError(ErrorCodes.NOT_FOUND_CATEGORY, '유형을 찾을 수 없습니다.');
     }
-    const next: Category = { ...this.db.categories[index], name, updatedAt: now };
+    const next: Category = { ...this.db.categories[index], ...changes, updatedAt: now };
     const copy = [...this.db.categories];
     copy[index] = next;
     this.db.categories = copy;

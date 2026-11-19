@@ -11,6 +11,7 @@
  *  - 값은 전부 named 바인딩(`:x`). 선택 조건은 `(:x IS NULL OR col = :x)` 로 정적화하고 미사용 시 null 을 바인딩한다.
  */
 import type { DB } from '@op-engineering/op-sqlite';
+import { AppError, ErrorCodes } from '../../../core/domain/errors.ts';
 import type {
   AccountRepository,
   CalendarLinkRepository,
@@ -40,13 +41,13 @@ import { mapSqliteError } from '../errors.ts';
 
 type Row = Record<string, unknown>;
 
-async function all(db: DB, sql: string, params: Row): Promise<Row[]> {
+async function all(db: DB, sql: string, params: Row, operation: 'read' | 'write' = 'read'): Promise<Row[]> {
   try {
     const res = await db.execute(sql, params as never);
     // op-sqlite 9.x: QueryResult.rows 는 평면 배열(6.x 의 rows._array 접근자 제거, overview v1.2 §매핑 각주).
     return (res.rows ?? []) as Row[];
   } catch (err) {
-    throw mapSqliteError(err, 'read');
+    throw mapSqliteError(err, operation);
   }
 }
 async function run(db: DB, sql: string, params: Row): Promise<{ insertId?: number; rowsAffected: number }> {
@@ -238,8 +239,9 @@ const SQL = {
   categoryByName: 'SELECT * FROM category WHERE name = :name',
   categoryInsert:
     'INSERT INTO category (name,color,icon,is_system,sort_order,created_at,updated_at) ' +
-    'VALUES (:name,:color,:icon,:isSystem,:sortOrder,:createdAt,:updatedAt)',
+    'VALUES (:name,:color,:icon,:isSystem,:sortOrder,:createdAt,:updatedAt) RETURNING *',
   categoryRename: 'UPDATE category SET name = :name, updated_at = :now WHERE id = :id',
+  categoryUpdateColor: 'UPDATE category SET color = :color, updated_at = :now WHERE id = :id RETURNING *',
   categoryDelete: 'DELETE FROM category WHERE id = :id',
   categorySystemId: 'SELECT id FROM category WHERE is_system = 1 ORDER BY id LIMIT 1',
   categorySystemInsert:
@@ -480,7 +482,7 @@ export class SqliteCategoryRepository implements CategoryRepository {
     return rows[0] ? toCategory(rows[0]) : null;
   }
   async insert(data: NewCategory): Promise<Category> {
-    const res = await run(this.db, SQL.categoryInsert, {
+    const [row] = await all(this.db, SQL.categoryInsert, {
       name: data.name,
       color: data.color,
       icon: data.icon,
@@ -488,16 +490,22 @@ export class SqliteCategoryRepository implements CategoryRepository {
       sortOrder: data.sortOrder,
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
-    });
-    const found = await this.findById(Number(res.insertId));
-    if (!found) throw mapSqliteError(new Error('insert category failed'), 'write');
-    return found;
+    }, 'write');
+    if (!row) throw mapSqliteError(new Error('insert category failed'), 'write');
+    return toCategory(row);
   }
   async rename(id: number, name: string, now: number): Promise<Category> {
     await run(this.db, SQL.categoryRename, { id, name, now });
     const found = await this.findById(id);
     if (!found) throw mapSqliteError(new Error('rename category failed'), 'write');
     return found;
+  }
+  async updateColor(id: number, color: string, now: number): Promise<Category> {
+    const [row] = await all(this.db, SQL.categoryUpdateColor, { id, color, now }, 'write');
+    if (!row) {
+      throw new AppError(ErrorCodes.NOT_FOUND_CATEGORY, '유형을 찾을 수 없습니다.');
+    }
+    return toCategory(row);
   }
   async remove(id: number): Promise<void> {
     await run(this.db, SQL.categoryDelete, { id });

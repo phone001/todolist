@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildApp } from '../src/core/app.ts';
 import { FixedClock } from '../src/core/domain/clock.ts';
+import { CATEGORY_COLOR_PALETTE } from '../src/core/domain/categoryColor.ts';
 
 const NOW = Date.UTC(2026, 8, 4, 9, 0, 0);
 const at = (h: number) => Date.UTC(2026, 8, 4, 10 + h, 0, 0);
@@ -84,4 +85,39 @@ test('F-06/P-59: 기존에 이미 저장된 카테고리 색상은 소급 변경
   const before = await app.categories.create('취미', '#123456');
   await app.categories.create('운동'); // 자동 배정 트리거
   assert.equal((await app.db.categories.find((c) => c.id === before.id)).color, '#123456');
+});
+
+test('AC-133/134: 지정 색상으로 등록하고 기존 유형의 색상만 변경한다', async () => {
+  const clock = new FixedClock(NOW, 'UTC');
+  const app = buildApp({ clock });
+  const [initialColor, revisedColor] = CATEGORY_COLOR_PALETTE;
+  const original = await app.categories.create('독서', initialColor, 'book');
+  assert.equal(original.color, initialColor);
+  const schedule = await app.schedules.create({
+    title: '책 읽기',
+    startAt: at(1),
+    categoryId: original.id,
+    notifyAtStart: false,
+  });
+
+  clock.advance(1000);
+  const updated = await app.categories.updateColor(original.id, revisedColor);
+  assert.deepEqual(updated, { ...original, color: revisedColor, updatedAt: clock.now() });
+  assert.deepEqual((await app.categories.list()).find(({ id }) => id === original.id), updated);
+  assert.equal((await app.schedules.getById(schedule.id))?.categoryId, original.id);
+
+  clock.advance(1000);
+  assert.deepEqual(await app.categories.updateColor(original.id, revisedColor), updated);
+});
+
+test('AC-134: 기타의 색상은 변경할 수 있고 잘못된 색상과 없는 ID는 거절한다', async () => {
+  const app = buildApp({ clock: new FixedClock(NOW, 'UTC') });
+  const system = (await app.categories.list()).find((category) => category.isSystem);
+  assert.ok(system);
+  const [color] = CATEGORY_COLOR_PALETTE;
+  assert.deepEqual(await app.categories.updateColor(system.id, color), { ...system, color });
+  await assert.rejects(app.categories.updateColor(system.id, '#123456'), { code: 'VALIDATION_CATEGORY_COLOR_INVALID' });
+  await assert.rejects(app.categories.updateColor(-1, color), { code: 'NOT_FOUND_CATEGORY' });
+  assert.equal((await app.categories.list()).find(({ id }) => id === system.id)?.color, color);
+  await assert.rejects(app.categories.remove(system.id), { code: 'POLICY_SYSTEM_CATEGORY_DELETE' });
 });

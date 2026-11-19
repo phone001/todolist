@@ -101,6 +101,7 @@ export interface CategoryRepository {
   findByName(name: string): Promise<Category | null>;
   insert(data: NewCategory): Promise<Category>;
   rename(id: number, name: string, now: number): Promise<Category>;
+  updateColor(id: number, color: string, now: number): Promise<Category>;
   remove(id: number): Promise<void>;
   /** 시스템 기본 카테고리("기타") id (E-06-1). 없으면 생성. */
   systemDefaultId(): Promise<number>;

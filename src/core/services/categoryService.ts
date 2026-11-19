@@ -4,7 +4,7 @@
  * 5.1: 색상 자동 배정(P-59, E-06-7, AC-77) — v1.15.
  */
 import { AppError, ErrorCodes } from '../domain/errors.ts';
-import { assignCategoryColor, CATEGORY_COLOR_FALLBACK } from '../domain/categoryColor.ts';
+import { assignCategoryColor, CATEGORY_COLOR_FALLBACK, CATEGORY_COLOR_PALETTE } from '../domain/categoryColor.ts';
 import type { Clock } from '../domain/clock.ts';
 import type { Category } from '../domain/types.ts';
 import type { CategoryRepository, ScheduleRepository, UnitOfWork } from '../ports/repositories.ts';
@@ -63,6 +63,18 @@ export class CategoryService {
 
   async rename(id: number, name: string): Promise<Category> {
     return this.d.categories.rename(id, name.trim(), this.d.clock.now());
+  }
+
+  async updateColor(id: number, color: string): Promise<Category> {
+    if (!CATEGORY_COLOR_PALETTE.includes(color)) {
+      throw new AppError(ErrorCodes.VALIDATION_CATEGORY_COLOR_INVALID, '목록에서 유형 색상을 선택해주세요.', 'color');
+    }
+    const category = await this.d.categories.findById(id);
+    if (!category) {
+      throw new AppError(ErrorCodes.NOT_FOUND_CATEGORY, '유형을 찾을 수 없습니다.');
+    }
+    if (category.color === color) return category;
+    return this.d.categories.updateColor(id, color, this.d.clock.now());
   }
 
   /**
