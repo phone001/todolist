@@ -9,7 +9,16 @@
  * 이 어댑터는 JS SDK 호출만 담당한다(§13.10).
  */
 import { Platform } from 'react-native';
-import messaging from '@react-native-firebase/messaging';
+import {
+  getMessaging,
+  getToken,
+  isDeviceRegisteredForRemoteMessages,
+  onMessage,
+  onTokenRefresh,
+  registerDeviceForRemoteMessages,
+  subscribeToTopic,
+  unsubscribeFromTopic,
+} from '@react-native-firebase/messaging';
 import type { Logger, RemotePushGateway, RemotePushMessage } from '../../../core/ports/gateways.ts';
 
 export class FirebaseRemotePushGateway implements RemotePushGateway {
@@ -28,12 +37,12 @@ export class FirebaseRemotePushGateway implements RemotePushGateway {
   async register(): Promise<string | null> {
     if (!this.isSupported()) return null;
     try {
-      const app = messaging();
+      const messaging = getMessaging();
       // 일부 iOS 환경은 getToken() 이전에 APNs 원격 알림 등록을 명시적으로 선행해야 한다.
-      if (!app.isDeviceRegisteredForRemoteMessages) {
-        await app.registerDeviceForRemoteMessages();
+      if (!isDeviceRegisteredForRemoteMessages(messaging)) {
+        await registerDeviceForRemoteMessages(messaging);
       }
-      const token = await app.getToken();
+      const token = await getToken(messaging);
       return token && token.length > 0 ? token : null;
     } catch (err) {
       this.logger.log('warn', 'push.register.fail', { error: String(err) });
@@ -45,7 +54,7 @@ export class FirebaseRemotePushGateway implements RemotePushGateway {
   async subscribeToTopic(topic: string): Promise<boolean> {
     if (!this.isSupported()) return false;
     try {
-      await messaging().subscribeToTopic(topic);
+      await subscribeToTopic(getMessaging(), topic);
       return true;
     } catch (err) {
       this.logger.log('warn', 'push.topic.subscribe.fail', { error: String(err) });
@@ -57,7 +66,7 @@ export class FirebaseRemotePushGateway implements RemotePushGateway {
   async unsubscribeFromTopic(topic: string): Promise<boolean> {
     if (!this.isSupported()) return false;
     try {
-      await messaging().unsubscribeFromTopic(topic);
+      await unsubscribeFromTopic(getMessaging(), topic);
       return true;
     } catch (err) {
       this.logger.log('warn', 'push.topic.unsubscribe.fail', { error: String(err) });
@@ -69,7 +78,7 @@ export class FirebaseRemotePushGateway implements RemotePushGateway {
   onTokenRefresh(cb: (token: string) => void): void {
     if (!this.isSupported()) return;
     try {
-      messaging().onTokenRefresh((token: string) => {
+      onTokenRefresh(getMessaging(), (token) => {
         try {
           cb(token);
         } catch (err) {
@@ -85,7 +94,7 @@ export class FirebaseRemotePushGateway implements RemotePushGateway {
   onMessage(cb: (message: RemotePushMessage) => void): void {
     if (!this.isSupported()) return;
     try {
-      messaging().onMessage(async (remoteMessage) => {
+      onMessage(getMessaging(), async (remoteMessage) => {
         try {
           cb({
             title: remoteMessage.notification?.title ?? undefined,
