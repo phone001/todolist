@@ -26,6 +26,14 @@ struct WatchScheduleItem: Codable, Identifiable, Equatable {
     var doneAt: Int64?
     /// SCHEDULE.UPDATED_AT — 토글 op 의 baseUpdatedAt 로 되돌려 보낸다(§17.6).
     let updatedAt: Int64
+
+    var startDate: Date {
+        Date(timeIntervalSince1970: TimeInterval(startAt) / 1000)
+    }
+
+    var displayTimeZone: TimeZone {
+        TimeZone(identifier: timeZone) ?? .current
+    }
 }
 
 /// 다음 예정 1건(당일 밖 가능). `WatchSnapshot.nextUpcoming`.
@@ -40,6 +48,13 @@ struct UpcomingRef: Codable, Equatable {
 struct Summary: Codable, Equatable {
     let done: Int
     let notDone: Int
+
+    var total: Int { done + notDone }
+
+    func applyingCompletionChange(_ change: Int) -> Summary {
+        let adjustedDone = min(total, max(0, done + change))
+        return Summary(done: adjustedDone, notDone: total - adjustedDone)
+    }
 }
 
 /// 폰 → 워치 "오늘 스냅샷". src/core/watchSync/types.ts `WatchSnapshot` 미러.

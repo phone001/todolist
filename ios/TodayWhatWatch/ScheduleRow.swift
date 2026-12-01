@@ -1,71 +1,71 @@
-//
-//  ScheduleRow.swift
-//  TodayWhatWatch
-//
-//  오늘 목록 1행 — 완료 토글(v1.17: 좌측 최선두, P-69/§17.12)·유형 색 점·제목·시작시각(로컬 tz 변환,
-//  P-39)·중요도 표식. 탭 시 낙관적 로컬 토글 + PendingQueue.enqueue + connectivity.sendToggle(§17.11.3).
-//
-
 import SwiftUI
 
 struct ScheduleRow: View {
     let item: WatchScheduleItem
     let onToggle: () -> Void
-
-    private var startDate: Date {
-        Date(timeIntervalSince1970: TimeInterval(item.startAt) / 1000)
-    }
+    let onOpen: () -> Void
 
     private var timeText: String {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
         formatter.dateFormat = "HH:mm"
-        formatter.timeZone = TimeZone(identifier: item.timeZone) ?? TimeZone.current
-        return formatter.string(from: startDate)
+        formatter.timeZone = item.displayTimeZone
+        return formatter.string(from: item.startDate)
     }
 
-    /// §7.6 — 시작 경과 & 미완료 → 구분 스타일.
     private var isOverdue: Bool {
-        !item.isDone && startDate < Date()
+        !item.isDone && item.startDate < Date()
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             Button(action: onToggle) {
                 Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
-                    .foregroundColor(item.isDone ? .green : .secondary)
+                    .font(.system(size: 23, weight: .semibold))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(
+                        item.isDone ? WatchPalette.ink : WatchPalette.secondary,
+                        WatchPalette.accent
+                    )
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(item.isDone ? "미완료로 변경" : "완료하기")
+            .accessibilityHint(Text(item.title))
 
-            Circle()
-                .fill(Color(hex: item.categoryColor))
-                .frame(width: 8, height: 8)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(item.title)
-                        .font(.body)
-                        .strikethrough(item.isDone)
-                        .foregroundColor(item.isDone ? .secondary : .primary)
-                        .lineLimit(1)
-                    if item.isHighPriority {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundColor(.red)
-                            .imageScale(.small)
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(item.title)
+                            .font(.headline)
+                            .foregroundStyle(WatchPalette.text)
+                            .lineLimit(2)
+                        if item.isHighPriority {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(WatchPalette.accent)
+                                .accessibilityLabel("중요")
+                        }
                     }
+                    Text("\(timeText) · \(item.categoryLabel)")
+                        .font(.caption2)
+                        .foregroundStyle(isOverdue ? WatchPalette.accent : WatchPalette.secondary)
                 }
-                Text("\(timeText) · \(item.categoryLabel)")
-                    .font(.caption2)
-                    .foregroundColor(isOverdue ? .orange : .secondary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.trailing, 7)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
             }
-
-            Spacer()
+            .buttonStyle(.plain)
+            .accessibilityHint("일정 상세 보기")
         }
-        .opacity(isOverdue ? 0.85 : 1.0)
+        .background(WatchPalette.card, in: RoundedRectangle(cornerRadius: 13))
     }
 }
 
 extension Color {
-    /// '#RRGGBB' 문자열 → Color. 파싱 실패 시 시스템 기본색(E-19-4 — 삭제·미존재 유형은 폰이 이미 매핑).
+    /// '#RRGGBB' 문자열 → Color. 파싱 실패 시 기존 기본색을 사용한다.
     init(hex: String) {
         var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasPrefix("#") { s.removeFirst() }

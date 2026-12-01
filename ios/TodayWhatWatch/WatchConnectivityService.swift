@@ -185,6 +185,11 @@ final class WatchConnectivityService: NSObject, ObservableObject, WCSessionDeleg
                 today[idx].isDone = op.done
             }
         }
+        // 응답의 전체 집계에는 전송 한도 밖 일정도 있으므로 표시 상태의 순증감만 합산한다.
+        let completionChange = zip(snap.today, today).reduce(0) { change, pair in
+            let (original, updated) = pair
+            return change + (updated.isDone ? 1 : 0) - (original.isDone ? 1 : 0)
+        }
         return WatchSnapshot(
             builtAt: snap.builtAt,
             dayStart: snap.dayStart,
@@ -192,7 +197,7 @@ final class WatchConnectivityService: NSObject, ObservableObject, WCSessionDeleg
             today: today,
             truncated: snap.truncated,
             nextUpcoming: snap.nextUpcoming,
-            summary: snap.summary,
+            summary: snap.summary.applyingCompletionChange(completionChange),
             ackedOpIds: snap.ackedOpIds
         )
     }
