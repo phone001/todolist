@@ -9,9 +9,9 @@ import { runMigrations, type MigrationDb } from '../../src/core/migration/runner
 import { MIGRATIONS, TARGET_SCHEMA_VERSION } from '../../src/app/adapters/sqlite/migrations.ts';
 
 test('MIGRATIONS: 001_init 이 database.md 의 모든 테이블/트리거/FTS 를 포함한다', () => {
-  assert.equal(MIGRATIONS.length, 4);
+  assert.equal(MIGRATIONS.length, 5);
   assert.equal(MIGRATIONS[0].version, 1);
-  assert.equal(TARGET_SCHEMA_VERSION, 4);
+  assert.equal(TARGET_SCHEMA_VERSION, 5);
   const up = MIGRATIONS[0].up;
   for (const table of [
     'CREATE TABLE category',
@@ -90,35 +90,43 @@ class RecordingMigrationDb implements MigrationDb {
   }
 }
 
-test('V-20 / AC-24: runMigrations(MIGRATIONS) 가 user_version 을 4 으로 올리고 멱등 재실행된다', async () => {
+test('V-20 / AC-24: runMigrations(MIGRATIONS) 가 user_version 을 5로 올리고 멱등 재실행된다', async () => {
   const db = new RecordingMigrationDb();
   const first = await runMigrations(db, [...MIGRATIONS]);
-  assert.deepEqual(first.applied, [1, 2, 3, 4]);
-  assert.equal(db.userVersion, 4);
+  assert.deepEqual(first.applied, [1, 2, 3, 4, 5]);
+  assert.equal(db.userVersion, 5);
   assert.equal(first.failedAt, undefined);
   assert.ok(db.statements.some((s) => s.startsWith('CREATE TABLE schedule')));
   assert.ok(db.statements.some((s) => s.includes('ALTER TABLE schedule ADD COLUMN recurrence_reminder_offsets')));
 
   const second = await runMigrations(db, [...MIGRATIONS]);
   assert.deepEqual(second.applied, []);
-  assert.equal(second.fromVersion, 4);
+  assert.equal(second.fromVersion, 5);
 });
 
-test('F-06/v1.9: 기존 사용자(버전 1)가 재실행하면 002/003/004 만 적용된다', async () => {
+test('F-06/v1.9: 기존 사용자(버전 1)가 재실행하면 002/003/004/005가 적용된다', async () => {
   const db = new RecordingMigrationDb();
   db.userVersion = 1; // 신규 설치자가 아니라 이미 001 만 적용된 기존 사용자를 가정
   const result = await runMigrations(db, [...MIGRATIONS]);
-  assert.deepEqual(result.applied, [2, 3, 4]);
-  assert.equal(db.userVersion, 4);
+  assert.deepEqual(result.applied, [2, 3, 4, 5]);
+  assert.equal(db.userVersion, 5);
 });
 
-test('기존 v3 DB에는 004 알림 이력 테이블과 인덱스만 추가된다', async () => {
+test('기존 v3 DB에는 004 알림 이력과 005 반복 슬롯이 추가된다', async () => {
   const db = new RecordingMigrationDb();
   db.userVersion = 3;
   const result = await runMigrations(db, [...MIGRATIONS]);
-  assert.deepEqual(result.applied, [4]);
-  assert.equal(db.userVersion, 4);
-  assert.equal(db.statements.length, 2);
+  assert.deepEqual(result.applied, [4, 5]);
+  assert.equal(db.userVersion, 5);
+  assert.equal(db.statements.length, 3);
   assert.match(db.statements[0], /PRIMARY KEY \(notification_id, occurred_at\)/);
   assert.match(db.statements[1], /occurred_at DESC, notification_id ASC/);
+});
+
+test('기존 v4 DB에는 nullable 반복 원래 슬롯 컬럼만 추가된다', async () => {
+  const db = new RecordingMigrationDb();
+  db.userVersion = 4;
+  assert.deepEqual((await runMigrations(db, [...MIGRATIONS])).applied, [5]);
+  assert.equal(db.userVersion, 5);
+  assert.deepEqual(db.statements, ['ALTER TABLE schedule ADD COLUMN recurrence_original_start_at INTEGER']);
 });

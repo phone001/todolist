@@ -80,6 +80,7 @@ function toSchedule(r: Row): Schedule {
     recurrenceEndAt: orNull(r.recurrence_end_at),
     recurrenceCount: orNull(r.recurrence_count),
     recurrenceParentId: orNull(r.recurrence_parent_id),
+    recurrenceOriginalStartAt: orNull(r.recurrence_original_start_at),
     recurrenceReminderOffsets: (r.recurrence_reminder_offsets as string | null) ?? null,
     source: r.source as Schedule['source'],
     notifyAtStart: toBool(r.notify_at_start),
@@ -143,10 +144,10 @@ const SQL = {
   scheduleInsert:
     'INSERT INTO schedule ' +
     '(title,memo,category_id,priority,start_at,end_at,time_zone,is_all_day,is_done,done_at,' +
-    'recurrence_rule,recurrence_end_at,recurrence_count,recurrence_parent_id,recurrence_reminder_offsets,' +
+    'recurrence_rule,recurrence_end_at,recurrence_count,recurrence_parent_id,recurrence_reminder_offsets,recurrence_original_start_at,' +
     'source,notify_at_start,created_at,updated_at,deleted_at) VALUES ' +
     '(:title,:memo,:categoryId,:priority,:startAt,:endAt,:timeZone,:isAllDay,:isDone,:doneAt,' +
-    ':recurrenceRule,:recurrenceEndAt,:recurrenceCount,:recurrenceParentId,:recurrenceReminderOffsets,' +
+    ':recurrenceRule,:recurrenceEndAt,:recurrenceCount,:recurrenceParentId,:recurrenceReminderOffsets,:recurrenceOriginalStartAt,' +
     ':source,:notifyAtStart,:createdAt,:updatedAt,:deletedAt)',
 
   // 전체 컬럼 UPDATE — 호출부가 병합된 전체 값을 넘긴다(부분 SET 조립 없음).
@@ -156,7 +157,7 @@ const SQL = {
     'time_zone=:timeZone, is_all_day=:isAllDay, is_done=:isDone, done_at=:doneAt, ' +
     'recurrence_rule=:recurrenceRule, recurrence_end_at=:recurrenceEndAt, recurrence_count=:recurrenceCount, ' +
     'recurrence_parent_id=:recurrenceParentId, recurrence_reminder_offsets=:recurrenceReminderOffsets, ' +
-    'source=:source, notify_at_start=:notifyAtStart, ' +
+    'recurrence_original_start_at=:recurrenceOriginalStartAt, source=:source, notify_at_start=:notifyAtStart, ' +
     'updated_at=:updatedAt, deleted_at=:deletedAt ' +
     'WHERE id=:id AND (:expectedUpdatedAt IS NULL OR updated_at = :expectedUpdatedAt)',
 
@@ -215,7 +216,7 @@ const SQL = {
     'SELECT * FROM schedule ' +
     'WHERE recurrence_rule IS NOT NULL AND recurrence_parent_id IS NULL AND deleted_at IS NULL',
   // soft-deleted 포함 전체 조회 — 이미 다뤄본(또는 "이 일정만" 삭제된) 회차를 재생성하지 않기 위함.
-  scheduleOccurrenceStartTimes: 'SELECT start_at FROM schedule WHERE recurrence_parent_id = :masterId',
+  scheduleOccurrenceStartTimes: 'SELECT COALESCE(recurrence_original_start_at, start_at) AS start_at FROM schedule WHERE recurrence_parent_id = :masterId',
 
   reminderInsert:
     'INSERT INTO reminder (schedule_id, offset_minutes, kind, trigger_at, state, created_at, updated_at) ' +
@@ -291,6 +292,7 @@ function scheduleWriteParams(data: NewSchedule): Row {
     recurrenceEndAt: data.recurrenceEndAt,
     recurrenceCount: data.recurrenceCount,
     recurrenceParentId: data.recurrenceParentId,
+    recurrenceOriginalStartAt: data.recurrenceOriginalStartAt ?? null,
     recurrenceReminderOffsets: data.recurrenceReminderOffsets,
     source: data.source,
     notifyAtStart: bit(data.notifyAtStart),
@@ -374,6 +376,12 @@ export class SqliteScheduleRepository implements ScheduleRepository {
   async findForDashboard(dayStart: number, dayEnd: number): Promise<Schedule[]> {
     const rows = await all(this.db, SQL.scheduleForDashboard, { dayStart, dayEnd });
     return rows.map(toSchedule);
+  }
+
+  async findIncompleteStartTimes(fromTs: number, toTs: number): Promise<number[]> {
+    const rows = await all(this.db, 'SELECT start_at FROM schedule WHERE deleted_at IS NULL AND recurrence_rule IS NULL ' +
+      'AND is_done = 0 AND start_at >= :fromTs AND start_at < :toTs', { fromTs, toTs });
+    return rows.map((row) => Number(row.start_at));
   }
 
   async search(params: {

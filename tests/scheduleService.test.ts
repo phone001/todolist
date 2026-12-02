@@ -213,3 +213,35 @@ test('F-08 §6.1: getReminderOffsets — 일정이 없어도 예외 없이 빈 �
   const offsets = await app.schedules.getReminderOffsets(999999);
   assert.deepEqual(offsets, []);
 });
+
+test('하루 미루기는 DST 경계를 넘어 기존 시각의 초·밀리초와 종료 여부를 유지한다', async () => {
+  const clock = new FixedClock(Date.parse('2026-03-01T12:00:00Z'), 'America/New_York');
+  const app = buildApp({ clock });
+  const { id } = await app.schedules.create({
+    title: '작업', startAt: Date.parse('2026-03-07T02:30:16.123-05:00'), endAt: null, notifyAtStart: false,
+  });
+  const existing = await app.schedules.toggleDone(id, true);
+  const shifted = await app.schedules.postponeOneDay(id, existing.updatedAt);
+  assert.equal(shifted.startAt, Date.parse('2026-03-08T03:30:16.123-04:00'));
+  assert.equal(shifted.endAt, null);
+  assert.equal(shifted.isDone, true);
+  await assert.rejects(app.schedules.postponeOneDay(id, existing.updatedAt));
+});
+
+test('미룬 반복 회차의 원래 슬롯은 유지되고 같은 시작 시각의 다음 회차가 공존한다', async () => {
+  const clock = new FixedClock(Date.parse('2026-12-31T08:00:00+09:00'), 'Asia/Seoul');
+  const app = buildApp({ clock });
+  const startAt = Date.parse('2026-12-31T09:30:00+09:00');
+  const { id } = await app.schedules.create({
+    title: '반복', startAt, recurrence: { rule: 'DAILY', count: 2 }, notifyAtStart: false,
+  });
+  const before = await app.schedules.getById(id);
+  assert.ok(before);
+  const after = await app.schedules.postponeOneDay(id, before.updatedAt);
+  assert.equal(after.startAt, Date.parse('2027-01-01T09:30:00+09:00'));
+  assert.equal(after.recurrenceOriginalStartAt, startAt);
+  assert.equal((await app.recurrenceScheduler.sync()).created, 0);
+  const page = await app.schedules.findInRange(after.startAt, after.startAt + 1);
+  assert.equal(page.items.length, 2);
+  assert.ok(page.items.some((schedule) => schedule.id === id));
+});

@@ -10,6 +10,7 @@ export const SettingKeys = {
   THEME_MODE: 'theme.mode',
   THEME_ACCENT: 'theme.accent',
   THEME_FONT_SCALE: 'theme.fontScale',
+  INCOMPLETE_SUMMARY_ENABLED: 'notif.incompleteSummaryEnabled',
   NOTIF_SHOW_TITLE: 'notif.showTitle',
   CALENDAR_PUSH_ENABLED: 'calendar.pushEnabled',
   CALENDAR_CONFLICT_POLICY: 'calendar.conflictPolicy',
@@ -63,6 +64,14 @@ export class SettingService {
 
   setNotificationsEnabled(enabled: boolean): Promise<void> {
     return this.write('notif.enabled', enabled);
+  }
+
+  async incompleteSummaryEnabled(): Promise<boolean> {
+    return (await this.readJson(SettingKeys.INCOMPLETE_SUMMARY_ENABLED, false)) === true;
+  }
+
+  setIncompleteSummaryEnabled(enabled: boolean): Promise<void> {
+    return this.write(SettingKeys.INCOMPLETE_SUMMARY_ENABLED, enabled);
   }
 
   async getTheme(): Promise<ThemeSettings> {

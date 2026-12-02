@@ -11,12 +11,12 @@
  * 환경 제약: react / react-native 의존 → 파이프라인 미실행(정적 리뷰).
  */
 import React, { useCallback, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BrandHeader, BrandMark, colors, Icon, mobileStyles, type IconName } from '../components/mobileDesign.tsx';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { openNotificationSettings } from '../adapters/notifications/openNotificationSettings.native.ts';
+import { lacksExactAlarmPermission, openExactAlarmSettings, openNotificationSettings } from '../adapters/notifications/openNotificationSettings.native.ts';
 import { useServices } from '../bootstrap/AppContext.tsx';
 import { SETTING_KEYS } from '../state/bindings.ts';
 import { defaultScheduleCategoryOptions } from '../services/defaultScheduleCategory.ts';
@@ -118,11 +118,17 @@ function Segmented<T extends string>({
 }
 
 export function SettingsScreen() {
-  const { settings, categories, remotePush } = useServices();
+  const { settings, categories, remotePush, incompleteSummary, notificationPermission } = useServices();
   const navigation = useNavigation<SettingsNavProp>();
 
   const [notifEnabled, setNotifEnabled] = useState(true);
   const [showTitle, setShowTitle] = useState(true);
+  const [summaryEnabled, setSummaryEnabled] = useState(false);
+  const [notificationsReady, setNotificationsReady] = useState(false);
+  const [savingNotifications, setSavingNotifications] = useState(false);
+  const [exactAlarmBlocked, setExactAlarmBlocked] = useState(false);
+  const [notificationPermissionStatus, setNotificationPermissionStatus] = useState(notificationPermission.getPermission());
+  const notificationWrite = useRef(false);
   const [defaultPriority, setDefaultPriority] = useState<Priority>('NORMAL');
   const [defaultCategoryId, setDefaultCategoryId] = useState<number | null>(null);
   const [defaultCategoryReady, setDefaultCategoryReady] = useState(false);
@@ -146,17 +152,34 @@ export function SettingsScreen() {
       let active = true;
       const writeWasPending = defaultCategoryWrite.current;
       setDefaultCategoryReady(false);
+      setNotificationsReady(false);
+      let permissionGeneration = 0;
+      const refreshPermissionStatus = () => {
+        const generation = ++permissionGeneration;
+        void Promise.all([notificationPermission.refresh(), lacksExactAlarmPermission()]).then(([status, alarmBlocked]) => {
+          if (!active || generation !== permissionGeneration) return;
+          setNotificationPermissionStatus(status);
+          setExactAlarmBlocked(alarmBlocked);
+        }).catch(() => undefined);
+      };
+      refreshPermissionStatus();
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') refreshPermissionStatus();
+      });
       void Promise.all([
         settings.get(SETTING_KEYS.notifEnabled),
         settings.get(SETTING_KEYS.notifShowTitle),
+        settings.incompleteSummaryEnabled(),
         settings.get(SETTING_KEYS.scheduleDefaultPriority),
         settings.get(SETTING_KEYS.scheduleDefaultCategoryId),
         settings.get(SETTING_KEYS.hideCompletedSchedules),
         categories.list(),
-      ]).then(([nEnabled, nTitle, dPrio, dCat, hideDone, categoryList]) => {
+      ]).then(([nEnabled, nTitle, nSummary, dPrio, dCat, hideDone, categoryList]) => {
         if (!active) return;
         setNotifEnabled(parse<boolean>(nEnabled, true));
         setShowTitle(parse<boolean>(nTitle, true));
+        if (!notificationWrite.current) setSummaryEnabled(nSummary);
+        setNotificationsReady(true);
         setDefaultPriority(parse<Priority>(dPrio, 'NORMAL'));
         if (!writeWasPending) setDefaultCategoryId(parse<number | null>(dCat, null));
         setHideCompleted(parse<boolean>(hideDone, false));
@@ -165,11 +188,56 @@ export function SettingsScreen() {
       }).catch(() => {
         if (active) Alert.alert('설정 불러오기 실패', '다시 설정 화면을 열어주세요.');
       });
-      return () => { active = false; };
-    }, [settings, categories]),
+      return () => {
+        active = false;
+        subscription.remove();
+      };
+    }, [settings, categories, notificationPermission]),
   );
 
   const save = (key: string, value: unknown) => settings.set(key, JSON.stringify(value));
+
+  const changeNotifications = async (kind: 'global' | 'summary', enabled: boolean) => {
+    if (notificationWrite.current) return;
+    notificationWrite.current = true;
+    setSavingNotifications(true);
+    try {
+      if (kind === 'global') {
+        await settings.setNotificationsEnabled(enabled);
+        setNotifEnabled(enabled);
+        void remotePush.applyGlobalNotificationsToggle(enabled);
+      } else {
+        await settings.setIncompleteSummaryEnabled(enabled);
+        setSummaryEnabled(enabled);
+      }
+    } catch {
+      Alert.alert('설정을 저장하지 못했습니다.', '다시 시도해 주세요.');
+      notificationWrite.current = false;
+      setSavingNotifications(false);
+      return;
+    }
+
+    try {
+      if (kind === 'summary' && enabled && notifEnabled) {
+        const status = await notificationPermission.request();
+        setNotificationPermissionStatus(status);
+        if (status !== 'granted') {
+          Alert.alert('기기 알림 권한이 필요해요', '기기 설정에서 알림을 허용하면 미완료 작업 알림을 받을 수 있어요.', [
+            { text: '닫기', style: 'cancel' },
+            { text: '설정 열기', onPress: openNotificationSettings },
+          ]);
+        } else {
+          setExactAlarmBlocked(await lacksExactAlarmPermission());
+        }
+      }
+    } catch {
+      setNotificationPermissionStatus(notificationPermission.getPermission());
+    } finally {
+      await incompleteSummary.sync();
+      notificationWrite.current = false;
+      setSavingNotifications(false);
+    }
+  };
 
   const defaultOptions = defaultCategoryReady ? defaultScheduleCategoryOptions(cats, defaultCategoryId) : [];
   const selectedDefaultId = defaultOptions[0]?.id;
@@ -202,12 +270,17 @@ export function SettingsScreen() {
             label="알림 사용"
             detail="일정 알림을 받아요."
             value={notifEnabled}
-            onChange={async (v) => {
-              setNotifEnabled(v);
-              await save(SETTING_KEYS.notifEnabled, v);
-              // F-27(v1.23): 원격 푸시 공지 토픽 구독/해지 연동(독립 격리, 로컬 토글 결과에 영향 없음).
-              void remotePush.applyGlobalNotificationsToggle(v);
-            }}
+            disabled={!notificationsReady || savingNotifications}
+            onChange={(enabled) => void changeNotifications('global', enabled)}
+          />
+          <SwitchRow
+            label="오늘 미완료 작업 알림"
+            detail={summaryEnabled && notifEnabled && notificationPermissionStatus !== 'granted'
+              ? '기기 설정에서 알림을 허용해 주세요.'
+              : undefined}
+            value={summaryEnabled}
+            disabled={!notificationsReady || savingNotifications}
+            onChange={(enabled) => void changeNotifications('summary', enabled)}
           />
           <SwitchRow
             label="알림에 일정 제목 표시"
@@ -218,6 +291,10 @@ export function SettingsScreen() {
               await save(SETTING_KEYS.notifShowTitle, v);
             }}
           />
+          {summaryEnabled && notifEnabled && notificationPermissionStatus === 'granted' && exactAlarmBlocked && (
+            <SettingsLink label="정확한 알람 설정" detail="오후 11시에 알림을 받으려면 알람 권한을 허용해 주세요."
+              onPress={openExactAlarmSettings} />
+          )}
           <SettingsLink label="알림 권한 설정" onPress={openNotificationSettings} />
           {!notifEnabled ? (
             <Text style={mobileStyles.muted}>

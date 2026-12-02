@@ -31,6 +31,7 @@ import { AuthService } from './services/authService.ts';
 import { CalendarSyncService } from './services/calendarSyncService.ts';
 import { CategoryService } from './services/categoryService.ts';
 import { DashboardService } from './services/dashboardService.ts';
+import { IncompleteSummaryScheduler } from './services/incompleteSummaryScheduler.ts';
 import { RecurrenceScheduler } from './services/recurrenceScheduler.ts';
 import { ReminderScheduler } from './services/reminderScheduler.ts';
 import { ScheduleService } from './services/scheduleService.ts';
@@ -72,6 +73,7 @@ export interface CorePorts {
   uow: UnitOfWork;
   repositories: CoreRepositories;
   notifications: NotificationGateway;
+  listNotificationHistoryIds?: () => Promise<string[]>;
   calendar: CalendarGateway;
   auth: AuthGateway;
   tokenStore: TokenStore;
@@ -87,6 +89,7 @@ export interface CoreServices {
   logger: Logger;
   schedules: ScheduleService;
   scheduler: ReminderScheduler;
+  incompleteSummary: IncompleteSummaryScheduler;
   /** F-24(v1.9 신규). 반복 회차 실체화(logic §18.3) — 부트스트랩/AppState active 시점에 함께 호출한다. */
   recurrenceScheduler: RecurrenceScheduler;
   dashboard: DashboardService;
@@ -108,6 +111,12 @@ export function assembleServices(ports: CorePorts): CoreServices {
 
   const settings = new SettingService(repo.settings, clock);
 
+  const incompleteSummary = new IncompleteSummaryScheduler({
+    clock, settings, schedules: repo.schedules, notifications: ports.notifications, logger,
+    listHistoryIds: ports.listNotificationHistoryIds,
+  });
+  const syncIncompleteSummary = () => incompleteSummary.sync();
+
   const scheduler = new ReminderScheduler({
     clock,
     reminders: repo.reminders,
@@ -123,6 +132,7 @@ export function assembleServices(ports: CorePorts): CoreServices {
     schedules: repo.schedules,
     reminders: repo.reminders,
     reminderScheduler: scheduler,
+    syncIncompleteSummary,
     logger,
   });
 
@@ -135,6 +145,7 @@ export function assembleServices(ports: CorePorts): CoreServices {
     notifications: ports.notifications,
     scheduler,
     recurrenceScheduler,
+    syncIncompleteSummary,
     logger,
   });
 
@@ -151,6 +162,7 @@ export function assembleServices(ports: CorePorts): CoreServices {
     calendar: ports.calendar,
     logger,
     calendarIds: ports.calendarIds ?? [],
+    syncIncompleteSummary,
   });
 
   const watchSync = new WatchSyncService({
@@ -168,6 +180,7 @@ export function assembleServices(ports: CorePorts): CoreServices {
     logger,
     schedules,
     scheduler,
+    incompleteSummary,
     recurrenceScheduler,
     dashboard,
     search,

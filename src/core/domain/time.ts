@@ -15,19 +15,24 @@ interface WallParts {
   second: number;
 }
 
+let wallFormatter: { timeZone: string; formatter: Intl.DateTimeFormat } | undefined;
+
 function wallParts(ts: number, timeZone: string): WallParts {
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  if (wallFormatter?.timeZone !== timeZone) {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    wallFormatter = { timeZone, formatter };
+  }
   const out: Record<string, number> = {};
-  for (const p of dtf.formatToParts(new Date(ts))) {
+  for (const p of wallFormatter.formatter.formatToParts(new Date(ts))) {
     if (p.type !== 'literal') out[p.type] = Number(p.value);
   }
   return {
@@ -48,20 +53,35 @@ export function timeZoneOffsetMs(ts: number, timeZone: string): number {
 }
 
 /** timeZone 기준 ts 가 속한 로컬 날짜의 자정(00:00:00.000) 의 epoch ms. */
-export function startOfLocalDay(ts: number, timeZone: string): number {
+export function startOfLocalDay(ts: number, timeZone: string, daysFromToday = 0): number {
   const w = wallParts(ts, timeZone);
-  const midnightAsIfUtc = Date.UTC(w.year, w.month - 1, w.day, 0, 0, 0);
-  let candidate = midnightAsIfUtc - timeZoneOffsetMs(ts, timeZone);
-  // DST 경계 보정: 자정 시점의 오프셋으로 한 번 더 계산.
-  const off2 = timeZoneOffsetMs(candidate, timeZone);
-  const recomputed = midnightAsIfUtc - off2;
-  if (recomputed !== candidate) candidate = recomputed;
-  return candidate;
+  return resolveWallTime(Date.UTC(w.year, w.month - 1, w.day + daysFromToday), timeZone);
 }
 
-/** 다음 로컬 날짜 경계 (start + 24h). 설계상 고정 24h(logic.md 7). */
+/** Resolve a local wall time like Date setters: use the earlier fold or advance across a gap. */
+function resolveWallTime(wallTime: number, timeZone: string): number {
+  const offsets = new Set([
+    timeZoneOffsetMs(wallTime - DAY_MS, timeZone),
+    timeZoneOffsetMs(wallTime + DAY_MS, timeZone),
+  ]);
+  const candidates = [...offsets].map((offset) => wallTime - offset).sort((a, b) => a - b);
+  return candidates.find((candidate) => candidate + timeZoneOffsetMs(candidate, timeZone) === wallTime)
+    ?? candidates[candidates.length - 1];
+}
+
+export function addLocalCalendarDays(ts: number, days: number, timeZone: string): number {
+  const w = wallParts(ts, timeZone);
+  const milliseconds = ((ts % 1000) + 1000) % 1000;
+  return resolveWallTime(Date.UTC(w.year, w.month - 1, w.day + days, w.hour, w.minute, w.second, milliseconds), timeZone);
+}
+
 export function endOfLocalDayExclusive(ts: number, timeZone: string): number {
-  return startOfLocalDay(ts, timeZone) + DAY_MS;
+  return startOfLocalDay(ts, timeZone, 1);
+}
+
+export function localDateKey(ts: number, timeZone: string): string {
+  const { year, month, day } = wallParts(ts, timeZone);
+  return [String(year).padStart(4, '0'), String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-');
 }
 
 /**
@@ -78,15 +98,7 @@ export function localWallToEpoch(
   minute: number,
   timeZone: string,
 ): number {
-  // 1차 추정: 해당 wall-clock 을 UTC로 취급해 epoch을 구한 뒤 offset 제거
-  const asIfUtc = Date.UTC(year, month - 1, day, hour, minute, 0);
-  const offset = timeZoneOffsetMs(asIfUtc, timeZone);
-  let candidate = asIfUtc - offset;
-  // DST 경계 보정: candidate 의 실제 오프셋으로 재계산
-  const off2 = timeZoneOffsetMs(candidate, timeZone);
-  const recomputed = asIfUtc - off2;
-  if (recomputed !== candidate) candidate = recomputed;
-  return candidate;
+  return resolveWallTime(Date.UTC(year, month - 1, day, hour, minute), timeZone);
 }
 
 /**

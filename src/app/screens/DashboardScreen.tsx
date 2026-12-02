@@ -38,7 +38,7 @@ import { SETTING_KEYS } from '../state/bindings.ts';
 import { STACK_ROUTES, type RootStackParamList, type TabParamList } from '../navigation/routes.ts';
 import type { Category, Schedule } from '../../core/domain/types.ts';
 import type { DashboardSummary } from '../../core/services/dashboardService.ts';
-import { combineDateWithTimeOfDay, DAY_MS } from '../../core/domain/time.ts';
+import { combineDateWithTimeOfDay, endOfLocalDayExclusive } from '../../core/domain/time.ts';
 import {
   applyCompletionOrder,
   DASHBOARD_ALL_HIDDEN_TEXT,
@@ -178,7 +178,7 @@ export function DashboardScreen() {
     if (date !== activeDateRef.current) return;
     const seq = ++loadSeqRef.current;
     const dayStart = date;
-    const dayEnd = date + DAY_MS;
+    const dayEnd = endOfLocalDayExclusive(date, Intl.DateTimeFormat().resolvedOptions().timeZone);
     try {
       const [summaryResult, page, categoryList] = await Promise.all([
         // 요약 상세 + 진행률 한 줄(F-21) — 동일 호출 1건 공유, 별도 집계 없음(P-47).

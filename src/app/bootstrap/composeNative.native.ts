@@ -84,7 +84,13 @@ export function createBootstrapSteps(cfg: NativeConfig): BootstrapSteps {
       });
       remotePushBinding = { gateway: remotePushGateway, service: remotePushService };
 
+      const notificationHistoryRepository = new SqliteNotificationHistoryRepository(db.db);
       return {
+        listNotificationHistoryIds: async () => {
+          const now = clock.now();
+          const entries = await notificationHistoryRepository.listRecent(now - 72 * 60 * 60 * 1000, now);
+          return entries.map(({ notificationId }) => notificationId);
+        },
         clock,
         logger,
         uow: db,
@@ -113,7 +119,10 @@ export function createBootstrapSteps(cfg: NativeConfig): BootstrapSteps {
       );
       notificationPermissionBinding = new NotificationPermissionService(
         ports.notifications as NotifeeNotificationGateway,
-        () => services.scheduler.sync(),
+        async () => {
+          await services.scheduler.sync();
+          await services.incompleteSummary.sync();
+        },
         () => getRemotePushService().registerRemotePushIfNeeded(),
       );
       // F-19(WATCH-10): 워치의 "스냅샷 주세요"(requestSnapshot, 수동 새로고침) 수신 시 최신 스냅샷을
@@ -137,10 +146,15 @@ export function createBootstrapSteps(cfg: NativeConfig): BootstrapSteps {
 export function createPostRenderSteps(): PostRenderSteps {
   return {
     async syncReminders(services) {
-      await services.scheduler.sync();
-      // F-24(v1.9, logic §18.3): 알림 재조정 직후 반복 회차를 horizon 내로 실체화(콜드 스타트/재부팅).
-      // 실패는 이 단계 자체가 이미 runPostRender 에서 격리되므로 별도 try/catch 불필요.
-      await services.recurrenceScheduler.sync();
+      try {
+        await services.scheduler.sync();
+      } finally {
+        try {
+          await services.recurrenceScheduler.sync();
+        } finally {
+          await services.incompleteSummary.sync();
+        }
+      }
     },
     async ensureFreshToken(services) {
       const account = await services.auth.getStatus();

@@ -26,6 +26,7 @@ export interface RecurrenceSchedulerDeps {
   reminders: ReminderRepository;
   reminderScheduler: ReminderScheduler;
   logger: Logger;
+  syncIncompleteSummary?: () => Promise<void>;
   /** 회차를 실제로 실체화할 미래 구간(일). 기본 60([제안], nfr.md §1.2 — ReminderScheduler horizon 과 동일 정책). */
   horizonDays?: number;
 }
@@ -75,6 +76,7 @@ export class RecurrenceScheduler {
         this.d.logger.log('warn', 'recurrence.sync.failed', { masterId: master.id, error: String(err) });
       }
     }
+    if (createdTotal > 0) await this.d.syncIncompleteSummary?.();
     return { created: createdTotal };
   }
 
@@ -98,8 +100,8 @@ export class RecurrenceScheduler {
     for (const startAt of missing) {
       try {
         const occurrence = await this.createOccurrence(master, startAt, offsets, now);
-        await this.d.reminderScheduler.sync(occurrence.id);
         created += 1;
+        await this.d.reminderScheduler.sync(occurrence.id);
       } catch (err) {
         this.d.logger.log('warn', 'recurrence.occurrence.failed', {
           masterId: master.id,

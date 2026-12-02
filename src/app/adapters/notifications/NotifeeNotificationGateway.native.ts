@@ -14,6 +14,7 @@ import type { NotificationGateway, NotificationRequest, PermissionStatus } from 
 import type { DisplayedNotificationSource, NotificationHistoryEntry } from '../../services/notificationHistoryService.ts';
 import { parseDisplayedNotification } from './displayedNotification.ts';
 import { normalizePermission } from '../errors.ts';
+import { lacksExactAlarmPermission } from './openNotificationSettings.native.ts';
 
 const androidNotificationPrompt = Platform.OS === 'android' && Number(Platform.Version) >= 33;
 
@@ -77,8 +78,23 @@ export class NotifeeNotificationGateway implements NotificationGateway, Displaye
     return displayed.map(parseDisplayedNotification).filter((entry) => entry !== null);
   }
 
+  readonly timestampTriggerLimit = Platform.OS === 'ios' ? 64 : 50;
+
+  listPendingIds(): Promise<string[]> {
+    return notifee.getTriggerNotificationIds();
+  }
+
+  async listDisplayedIds(): Promise<string[]> {
+    const displayed = await notifee.getDisplayedNotifications();
+    return displayed.map((entry) => entry.id ?? entry.notification.id).filter((id): id is string => typeof id === 'string');
+  }
+
   async schedule(request: NotificationRequest): Promise<string> {
     await this.ensureChannel();
+    if (!request.data) {
+      if (await lacksExactAlarmPermission()) throw new Error('SUMMARY_EXACT_ALARM_DISABLED');
+      if (request.at <= Date.now()) throw new Error('SUMMARY_TRIGGER_EXPIRED');
+    }
     const trigger: TimestampTrigger = {
       type: TriggerType.TIMESTAMP,
       timestamp: request.at,
@@ -89,7 +105,7 @@ export class NotifeeNotificationGateway implements NotificationGateway, Displaye
         id: request.id, // 결정적 ID → 재예약 멱등(logic 6)
         title: request.title,
         body: request.body,
-        data: { scheduleId: String(request.data.scheduleId) }, // payload 는 정수 ID 만(13.3)
+        ...(request.data && { data: { scheduleId: String(request.data.scheduleId) } }), // payload 는 정수 ID 만(13.3)
         android: { channelId: CHANNEL_ID, smallIcon: ANDROID_NOTIFICATION_ICON, pressAction: { id: 'default' } },
         ios: { sound: 'default' },
       },

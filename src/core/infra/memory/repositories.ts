@@ -87,7 +87,7 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
 
   async insert(data: NewSchedule): Promise<Schedule> {
     this.db.seq.schedule += 1;
-    const schedule: Schedule = { ...data, id: this.db.seq.schedule };
+    const schedule: Schedule = { ...data, recurrenceOriginalStartAt: data.recurrenceOriginalStartAt ?? null, id: this.db.seq.schedule };
     this.db.schedules = [...this.db.schedules, schedule];
     return clone(schedule);
   }
@@ -169,6 +169,13 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
       .map(clone);
   }
 
+  async findIncompleteStartTimes(fromTs: number, toTs: number): Promise<number[]> {
+    return this.db.schedules
+      .filter((s) => s.deletedAt === null && s.recurrenceRule === null && !s.isDone)
+      .filter((s) => s.startAt >= fromTs && s.startAt < toTs)
+      .map((s) => s.startAt);
+  }
+
   async search(params: {
     query: string;
     mode: 'fts' | 'like';
@@ -217,7 +224,7 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
   async listOccurrenceStartTimes(masterId: number): Promise<number[]> {
     return this.db.schedules
       .filter((s) => s.recurrenceParentId === masterId) // soft-deleted 포함(재생성 방지)
-      .map((s) => s.startAt);
+      .map((s) => s.recurrenceOriginalStartAt ?? s.startAt);
   }
 }
 

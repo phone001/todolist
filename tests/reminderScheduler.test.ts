@@ -101,8 +101,8 @@ test('13.3: 알림 payload 는 정수 scheduleId 만, 탭 시 저장소 재조�
   const app = buildApp({ clock });
   const { id } = await app.schedules.create({ title: 'p', startAt: future(2), reminderOffsets: [10], notifyAtStart: false });
   const req = app.notifications.activeRequests()[0];
-  assert.deepEqual(Object.keys(req.data), ['scheduleId']);
-  assert.equal(typeof req.data.scheduleId, 'number');
+  assert.deepEqual(Object.keys(req.data ?? {}), ['scheduleId']);
+  assert.equal(typeof req.data?.scheduleId, 'number');
 
   assert.equal(await app.scheduler.resolveTappedSchedule(req.data), id);
   assert.equal(await app.scheduler.resolveTappedSchedule({ scheduleId: 99999 }), null);

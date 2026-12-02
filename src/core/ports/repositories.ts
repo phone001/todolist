@@ -45,6 +45,7 @@ export interface ScheduleRepository {
    * F-24(v1.8): 반복 마스터 행은 항상 제외한다(logic §18.2).
    */
   findForDashboard(dayStart: number, dayEnd: number): Promise<Schedule[]>;
+  findIncompleteStartTimes(fromTs: number, toTs: number): Promise<number[]>;
   /**
    * 제목/메모/유형명 검색. mode 에 따라 어댑터가 FTS 또는 LIKE 를 사용.
    * F-24(v1.8): 반복 마스터 행은 항상 제외한다(logic §18.2).

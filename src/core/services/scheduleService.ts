@@ -3,6 +3,7 @@
  * 설계 근거: document/architect/logic.md 1~5. AC-01~05, AC-11, AC-12, AC-20, AC-22.
  * F-24(v1.9): 반복 마스터/회차 분리 생성(§18.4), "이후 모두" 삭제·반복 규칙 변경(§18.5).
  */
+import { addLocalCalendarDays } from '../domain/time.ts';
 import { AppError, ErrorCodes } from '../domain/errors.ts';
 import { buildReminderDrafts } from '../domain/reminders.ts';
 import { assertValidScheduleInput } from '../domain/validation.ts';
@@ -58,6 +59,7 @@ export interface ScheduleServiceDeps {
   /** F-24(v1.9 신규). 반복 회차 실체화(§18.3~§18.4) — 비반복 경로는 이 의존성을 사용하지 않는다. */
   recurrenceScheduler: RecurrenceScheduler;
   logger: Logger;
+  syncIncompleteSummary?: () => Promise<void>;
 }
 
 export class ScheduleService {
@@ -114,6 +116,7 @@ export class ScheduleService {
       });
 
       await this.syncRemindersSafely(created.id);
+      await this.d.syncIncompleteSummary?.();
       return { id: created.id };
     }
 
@@ -171,41 +174,58 @@ export class ScheduleService {
 
     await this.syncRemindersSafely(occurrence1.id); // 회차#1 알림(P-03)
     await this.syncRecurrenceSafely(master.id); // 회차#2 이후를 horizon 내 즉시 실체화(부분 실패는 격리)
+    await this.d.syncIncompleteSummary?.();
     return { id: occurrence1.id }; // 반환 id = 실제 표시되는 회차#1(마스터 id 아님)
   }
 
   /** F-03. 필드 변경 + (시간/알림 변경 시) 알림 재생성 및 OS 재예약(AC-09). */
   async update(id: number, input: UpdateScheduleInput): Promise<Schedule> {
-    const existing = await this.d.schedules.findById(id);
-    if (!existing || existing.deletedAt !== null) {
-      throw new AppError(ErrorCodes.NOT_FOUND_SCHEDULE, '일정을 찾을 수 없습니다.');
-    }
+    return this.updateSchedule(id, input);
+  }
 
-    const merged = {
-      title: input.title ?? existing.title,
-      memo: input.memo === undefined ? existing.memo : input.memo,
-      startAt: input.startAt ?? existing.startAt,
-      endAt: input.endAt === undefined ? existing.endAt : input.endAt,
-      reminderOffsets: input.reminderOffsets,
-      recurrence:
-        input.recurrence === undefined
-          ? undefined
-          : input.recurrence,
-    };
-    assertValidScheduleInput(merged);
+  postponeOneDay(id: number, expectedUpdatedAt: number): Promise<Schedule> {
+    return this.updateSchedule(id, { expectedUpdatedAt }, true);
+  }
 
-    const now = this.d.clock.now();
-    const timeZone = existing.timeZone;
-    const categoryId =
-      input.categoryId !== undefined ? await this.resolveCategoryId(input.categoryId) : existing.categoryId;
-    const notifyAtStart = input.notifyAtStart ?? existing.notifyAtStart;
-
-    const remindersChanged =
-      input.startAt !== undefined ||
-      input.notifyAtStart !== undefined ||
-      input.reminderOffsets !== undefined;
-
+  private async updateSchedule(id: number, input: UpdateScheduleInput, postpone = false): Promise<Schedule> {
     const result = await this.d.uow.transaction(async () => {
+      const existing = await this.d.schedules.findById(id);
+      if (!existing || existing.deletedAt !== null || (postpone && existing.recurrenceRule !== null)) {
+        throw new AppError(ErrorCodes.NOT_FOUND_SCHEDULE, '일정을 찾을 수 없습니다.');
+      }
+      if (postpone) {
+        const timeZone = this.d.clock.timeZone();
+        input = {
+          ...input,
+          startAt: addLocalCalendarDays(existing.startAt, 1, timeZone),
+          endAt: existing.endAt === null ? null : addLocalCalendarDays(existing.endAt, 1, timeZone),
+        };
+      }
+
+      const merged = {
+        title: input.title ?? existing.title,
+        memo: input.memo === undefined ? existing.memo : input.memo,
+        startAt: input.startAt ?? existing.startAt,
+        endAt: input.endAt === undefined ? existing.endAt : input.endAt,
+        reminderOffsets: input.reminderOffsets,
+        recurrence:
+          input.recurrence === undefined
+            ? undefined
+            : input.recurrence,
+      };
+      assertValidScheduleInput(merged);
+
+      const now = this.d.clock.now();
+      const timeZone = existing.timeZone;
+      const categoryId =
+        input.categoryId !== undefined ? await this.resolveCategoryId(input.categoryId) : existing.categoryId;
+      const notifyAtStart = input.notifyAtStart ?? existing.notifyAtStart;
+
+      const remindersChanged =
+        input.startAt !== undefined ||
+        input.notifyAtStart !== undefined ||
+        input.reminderOffsets !== undefined;
+
       const patch: Partial<NewSchedule> = {
         title: merged.title.trim(),
         memo: merged.memo,
@@ -222,7 +242,10 @@ export class ScheduleService {
           input.recurrence === undefined ? existing.recurrenceEndAt : input.recurrence?.endAt ?? null,
         recurrenceCount:
           input.recurrence === undefined ? existing.recurrenceCount : input.recurrence?.count ?? null,
-        updatedAt: now,
+        recurrenceOriginalStartAt: existing.recurrenceParentId !== null && merged.startAt !== existing.startAt
+          ? existing.recurrenceOriginalStartAt ?? existing.startAt
+          : existing.recurrenceOriginalStartAt,
+        updatedAt: Math.max(now, existing.updatedAt + 1),
       };
       const updated = await this.d.schedules.update(id, patch, input.expectedUpdatedAt);
 
@@ -237,15 +260,16 @@ export class ScheduleService {
         const { removed } = await this.d.reminders.replaceForSchedule(id, drafts, now);
         toCancel = removed.map((r) => r.osRequestId).filter((x): x is string => x !== null);
       }
-      return { updated, toCancel };
+      return { updated, toCancel, remindersChanged };
     });
 
-    if (remindersChanged) {
+    if (result.remindersChanged) {
       for (const osId of result.toCancel) {
         await this.safe(() => this.d.notifications.cancel(osId));
       }
       await this.syncRemindersSafely(id);
     }
+    await this.d.syncIncompleteSummary?.();
     return result.updated;
   }
 
@@ -264,6 +288,7 @@ export class ScheduleService {
     for (const r of removed) {
       if (r.osRequestId) await this.safe(() => this.d.notifications.cancel(r.osRequestId as string));
     }
+    await this.d.syncIncompleteSummary?.();
   }
 
   /** E-04-2. Undo 복원 + 알림 재생성. */
@@ -279,6 +304,7 @@ export class ScheduleService {
       return s;
     });
     await this.syncRemindersSafely(id);
+    await this.d.syncIncompleteSummary?.();
     return schedule;
   }
 
@@ -289,11 +315,13 @@ export class ScheduleService {
       throw new AppError(ErrorCodes.NOT_FOUND_SCHEDULE, '일정을 찾을 수 없습니다.');
     }
     const now = this.d.clock.now();
-    return this.d.schedules.update(id, {
+    const updated = await this.d.schedules.update(id, {
       isDone: done,
       doneAt: done ? now : null,
-      updatedAt: now,
+      updatedAt: Math.max(now, existing.updatedAt + 1),
     });
+    await this.d.syncIncompleteSummary?.();
+    return updated;
   }
 
   /** F-02. 단건 조회 (상세 화면용, logic §16.3). soft-deleted 는 null. */

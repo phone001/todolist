@@ -75,6 +75,7 @@ export interface Schedule {
   recurrenceEndAt: number | null;
   recurrenceCount: number | null;
   recurrenceParentId: number | null;
+  recurrenceOriginalStartAt?: number | null;
   /**
    * F-24(v1.8 신규, `database.md` §14.1). 반복 **마스터 행**(`recurrenceRule` NOT NULL,
    * `recurrenceParentId` NULL)에만 채워지는 사전 알림 오프셋 템플릿(JSON 배열 문자열, 예: `'[10,60]'`).

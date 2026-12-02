@@ -109,3 +109,11 @@ test('F-26: combineDateWithTimeOfDay — 동일 시각을 두 인자로 넣으�
   const ts = Date.UTC(2026, 8, 4, 9, 30, 0);
   assert.equal(combineDateWithTimeOfDay(ts, ts, 'UTC'), Date.UTC(2026, 8, 4, 9, 30, 0));
 });
+
+test('다음 현지 자정은 DST로 하루 길이가 달라져도 같은 날짜 경계를 사용한다', () => {
+  const zone = 'America/New_York';
+  const spring = Date.parse('2026-03-08T12:00:00-04:00');
+  const fall = Date.parse('2026-11-01T12:00:00-05:00');
+  assert.equal(endOfLocalDayExclusive(spring, zone) - startOfLocalDay(spring, zone), 23 * 60 * 60 * 1000);
+  assert.equal(endOfLocalDayExclusive(fall, zone) - startOfLocalDay(fall, zone), 25 * 60 * 60 * 1000);
+});

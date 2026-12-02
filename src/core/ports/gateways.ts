@@ -14,7 +14,7 @@ export interface NotificationRequest {
   title: string;
   body: string;
   /** payload 는 정수 ID 만. 수신 시 저장소 재조회로 검증(13.3). */
-  data: { scheduleId: number };
+  data?: { scheduleId: number };
 }
 
 export interface NotificationGateway {
@@ -24,6 +24,9 @@ export interface NotificationGateway {
   schedule(request: NotificationRequest): Promise<string>;
   cancel(osRequestId: string): Promise<void>;
   cancelAll(): Promise<void>;
+  listPendingIds(): Promise<string[]>;
+  listDisplayedIds(): Promise<string[]>;
+  readonly timestampTriggerLimit: number;
 }
 
 export interface ExternalCalendar {

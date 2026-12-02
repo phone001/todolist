@@ -33,6 +33,7 @@ export interface CalendarSyncServiceDeps {
   categories: CategoryRepository;
   calendar: CalendarGateway;
   logger: Logger;
+  syncIncompleteSummary?: () => Promise<void>;
   calendarIds: string[];
 }
 
@@ -144,6 +145,7 @@ export class CalendarSyncService {
     }
 
     this.d.logger.metric('calendar.sync.merged', result.merged);
+    await this.d.syncIncompleteSummary?.();
     return result;
   }
 

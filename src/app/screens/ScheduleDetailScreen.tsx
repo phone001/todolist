@@ -61,7 +61,7 @@ export function ScheduleDetailScreen({ route, navigation }: Props) {
         try {
           const item = await schedules.getById(scheduleId);
           if (!active) return;
-          if (!item) {
+          if (!item || item.recurrenceRule !== null) {
             setDetail({ status: 'missing' });
             return;
           }
@@ -91,7 +91,7 @@ export function ScheduleDetailScreen({ route, navigation }: Props) {
   );
 
   async function changeSchedule(action: () => Promise<void>) {
-    if (pendingChange.current) return;
+    if (pendingChange.current || !navigation.isFocused()) return;
     pendingChange.current = true;
     setBusy(true);
     setActionError(null);
@@ -236,7 +236,9 @@ export function ScheduleDetailScreen({ route, navigation }: Props) {
         {actionError && <Text accessibilityRole="alert" style={styles.error}>{actionError}</Text>}
         <View style={[styles.actions, busy && styles.disabled]}>
           <Pressable accessibilityRole="button" disabled={busy} style={[mobileStyles.action, styles.edit]}
-            onPress={() => navigation.navigate(STACK_ROUTES.ScheduleEditor, { scheduleId: item.id })}>
+            onPress={() => {
+              if (!pendingChange.current) navigation.navigate(STACK_ROUTES.ScheduleEditor, { scheduleId: item.id });
+            }}>
             <Icon name="edit" size={19} />
             <Text style={[mobileStyles.actionText, styles.wrap]}>수정</Text>
           </Pressable>
@@ -251,6 +253,19 @@ export function ScheduleDetailScreen({ route, navigation }: Props) {
             <Text style={[mobileStyles.actionText, styles.wrap]}>{item.isDone ? '미완료로 변경' : '완료하기'}</Text>
           </Pressable>
         </View>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          style={[mobileStyles.action, styles.edit, busy && styles.disabled]}
+          onPress={() => void changeSchedule(async () => {
+            const updated = await schedules.postponeOneDay(item.id, item.updatedAt);
+            invalidate('list', 'dashboard', 'search');
+            setDetail((current) => current.status === 'ready' && current.item.id === updated.id
+              ? { ...current, item: updated } : current);
+          })}>
+          <Icon name="calendar" size={19} />
+          <Text style={mobileStyles.actionText}>하루 미루기</Text>
+        </Pressable>
         <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmDelete(item)}
           style={[styles.delete, busy && styles.disabled]}>
           <Text style={styles.deleteText}>일정 삭제</Text>

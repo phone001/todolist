@@ -29,6 +29,8 @@ export interface ScheduledNotification {
 export class FakeNotificationGateway implements NotificationGateway {
   private permission: PermissionStatus;
   private counter = 0;
+  readonly timestampTriggerLimit = 50;
+  readonly displayedIds = new Set<string>();
   private active = new Map<string, ScheduledNotification>();
   readonly scheduledLog: NotificationRequest[] = [];
   readonly cancelledLog: string[] = [];
@@ -51,7 +53,7 @@ export class FakeNotificationGateway implements NotificationGateway {
 
   async schedule(request: NotificationRequest): Promise<string> {
     this.counter += 1;
-    const osRequestId = `os-${this.counter}`;
+    const osRequestId = request.data ? `os-${this.counter}` : request.id;
     this.active.set(osRequestId, { osRequestId, request });
     this.scheduledLog.push(request);
     return osRequestId;
@@ -64,6 +66,14 @@ export class FakeNotificationGateway implements NotificationGateway {
 
   async cancelAll(): Promise<void> {
     this.active.clear();
+  }
+
+  async listPendingIds(): Promise<string[]> {
+    return [...this.active.keys()];
+  }
+
+  async listDisplayedIds(): Promise<string[]> {
+    return [...this.displayedIds];
   }
 
   /** 현재 OS 에 실제로 걸려 있는 예약. */

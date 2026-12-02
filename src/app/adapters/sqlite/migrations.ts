@@ -184,6 +184,8 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 2, name: '002_seed_default_categories', up: SEED_DEFAULT_CATEGORIES_UP },
   { version: 3, name: '003_recurrence_reminder_offsets', up: ADD_RECURRENCE_REMINDER_OFFSETS_UP },
   { version: 4, name: '004_notification_history', up: ADD_NOTIFICATION_HISTORY_UP },
+  { version: 5, name: '005_recurrence_original_start_at',
+    up: 'ALTER TABLE schedule ADD COLUMN recurrence_original_start_at INTEGER;' },
 ] as const;
 
 /** 최신 스키마 버전 (부트스트랩이 user_version 과 비교). */

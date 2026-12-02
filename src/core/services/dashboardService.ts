@@ -2,7 +2,7 @@
  * 금일(또는 선택 날짜) 완료/미완료 집계.
  * 설계 근거: document/architect/logic.md 7. F-10, 정책 P-07/P-17. AC-04, AC-15, AC-16.
  */
-import { startOfLocalDay, DAY_MS } from '../domain/time.ts';
+import { startOfLocalDay, endOfLocalDayExclusive } from '../domain/time.ts';
 import type { Clock } from '../domain/clock.ts';
 import type { ScheduleRepository } from '../ports/repositories.ts';
 
@@ -32,7 +32,7 @@ export class DashboardService {
   async getSummary(dateTs: number = this.clock.now()): Promise<DashboardSummary> {
     const timeZone = this.clock.timeZone();
     const dayStart = startOfLocalDay(dateTs, timeZone);
-    const dayEnd = dayStart + DAY_MS;
+    const dayEnd = endOfLocalDayExclusive(dateTs, timeZone);
 
     const items = await this.schedules.findForDashboard(dayStart, dayEnd);
     const total = items.length;
