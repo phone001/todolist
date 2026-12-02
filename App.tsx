@@ -123,11 +123,14 @@ export default function App() {
           // 권한 조회 실패가 기존 일정·반복 동기화까지 막지 않게 격리한다.
         }
         const now = Date.now();
+        const recurrence = result.services.recurrenceScheduler.sync();
+        void recurrence.then(
+          () => result.services.incompleteSummary.sync(),
+          () => result.services.incompleteSummary.sync(),
+        );
         if (previous === permission.getPermission() && lastSyncRef.current !== null && now - lastSyncRef.current < 30_000) return;
         lastSyncRef.current = now;
         void result.services.scheduler.sync();
-        // F-24: 반복 회차도 같은 시점에 실체화한다.
-        void result.services.recurrenceScheduler.sync();
         // F-27: 권한 갱신 후 원격 등록을 재시도한다.
         void getRemotePushService().registerRemotePushIfNeeded();
       })();
